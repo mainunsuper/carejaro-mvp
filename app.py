@@ -421,7 +421,7 @@ if not st.session_state.logged_in_user:
 
     with tab_login:
         with st.form("login_form"):
-            in_uid = st.text_input("닉네임 코드 (예: seongguk89)", placeholder="등록하신 영문/숫자 코드")
+            in_uid = st.text_input("닉네임 코드 (예: diet01)", placeholder="등록하신 영문/숫자 코드")
             in_pw = st.text_input("비밀번호 (8자리 이상)", type="password")
             submitted = st.form_submit_button("접속하기", type="primary", use_container_width=True)
             if submitted:
@@ -430,6 +430,7 @@ if not st.session_state.logged_in_user:
                 if not uid_clean or not input_clean:
                     st.warning("닉네임 코드와 비밀번호를 모두 입력해 주세요.")
                 else:
+                    clear_sheet_cache()
                     users = safe_get_records("user_settings")
                     matched = next(
                         (
@@ -456,7 +457,7 @@ if not st.session_state.logged_in_user:
                             or stored_pw == hashlib.sha256(f"carejaro_{input_clean}".encode()).hexdigest()
                         )
                         if not is_valid:
-                            st.error("비밀번호가 일치하지 않습니다.")
+                            st.error("비밀번호가 일치하지 않습니다. (시트 B열의 비밀번호 또는 해시값을 확인해 주세요)")
                         else:
                             st.session_state.logged_in_user = uid_clean
                             st.rerun()
