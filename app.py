@@ -469,6 +469,7 @@ if not st.session_state.logged_in_user:
             c1, c2 = st.columns(2)
             with c1:
                 init_dose = st.selectbox("현재 투약 용량 (mg)", [2.5, 5.0, 7.5, 10.0, 12.5, 15.0], index=0)
+                init_dose_count = st.number_input("현재까지 맞은 누적 회차 (회)", min_value=1, max_value=200, value=1, step=1)
                 init_height = st.number_input("신장 (cm)", min_value=130.0, max_value=210.0, value=170.0, step=0.5)
             with c2:
                 init_date = st.date_input("최근 투약일", value=date.today())
@@ -503,6 +504,7 @@ if not st.session_state.logged_in_user:
                             str(init_height),
                             ", ".join(init_goals),
                             now_str,
+                            str(init_dose_count),
                         ])
                         clear_sheet_cache()
                         st.session_state.logged_in_user = uid_clean
@@ -535,6 +537,14 @@ try:
     current_dose_mg = float(user_cfg.get("dose_mg") or 2.5)
 except ValueError:
     current_dose_mg = 2.5
+
+try:
+    base_dose_count = int(float(user_cfg.get("dose_count") or list(user_cfg.values())[8] if len(user_cfg) > 8 and str(list(user_cfg.values())[8]).isdigit() else 1))
+except (ValueError, IndexError):
+    base_dose_count = 1
+
+# 가입 시 입력한 회차 + 앱 가입 이후 추가 기록된 주사 횟수
+total_doses_count = max(base_dose_count, base_dose_count + max(0, len(dose_records) - 1)) if dose_records else base_dose_count
 
 try:
     current_height_cm = float(user_cfg.get("height_cm") or 170.0)
@@ -579,11 +589,12 @@ with st.sidebar:
     st.divider()
 
     # [복원 1] 가입 시 등록한 내 기본 정보 및 관리 목표 수정
-    with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
+with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
         with st.form("edit_profile_form"):
             dose_opts = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
             p_dose_idx = dose_opts.index(current_dose_mg) if current_dose_mg in dose_opts else 0
             edit_dose = st.selectbox("투약 용량 (mg)", dose_opts, index=p_dose_idx)
+            edit_dose_count = st.number_input("현재 누적 회차 (회)", min_value=1, max_value=200, value=int(total_doses_count), step=1)
             edit_height = st.number_input("신장 (cm)", min_value=130.0, max_value=210.0, value=current_height_cm, step=0.5)
             edit_date = st.date_input("최근 투약일", value=last_dose_dt.date())
             p_site_idx = INJECTION_SITES.index(last_site) if last_site in INJECTION_SITES else 0
@@ -616,6 +627,8 @@ with st.sidebar:
                                 ws_map["user_settings"].update_cell(r_idx, h.index("focus_goals") + 1, ", ".join(edit_goals))
                             if "updated_at" in h:
                                 ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
+                            col_dc = (h.index("dose_count") + 1) if "dose_count" in h else 9
+                            ws_map["user_settings"].update_cell(r_idx, col_dc, str(edit_dose_count))
                             break
                 clear_sheet_cache()
                 st.success("프로필 정보가 수정되었습니다!")
