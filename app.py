@@ -418,14 +418,24 @@ with tab_today:
                 st.rerun()
 
     st.divider()
-
-    # 3) 컨디션 및 부작용 체크
+    
+    # 3) 컨디션 및 부작용 체크 (단독 저장 지원)
     st.subheader("🩺 오늘의 컨디션 & 부작용 체크")
     symptoms = st.multiselect(
         "해당하는 증상을 선택하세요",
         ["없음 (컨디션 양호)", "울렁거림/메스꺼움", "속쓰림/위산 역류", "변비/복부 팽만", "피로감/어지럼증", "식욕 폭발(가짜 배고픔)"],
         default=["없음 (컨디션 양호)"]
     )
+    if st.button("📝 식사 없이 컨디션·부작용만 단독 기록하기", use_container_width=True):
+        if meal_ws is not None:
+            meal_ws.append_row([
+                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                user_id, current_weight, dose_mg, days_elapsed,
+                active_mg, ", ".join(symptoms), "컨디션 단독 기록",
+                0, 0.0, 0.0, 0.0, "낮음", "ELECTROLYTE", current_week_label
+            ])
+            st.toast("✅ 오늘 컨디션·부작용 기록이 저장되었습니다!")
+            st.rerun()
 
     st.divider()
 
@@ -730,14 +740,14 @@ with tab_weekly:
         st.dataframe(df_w_ib_show, use_container_width=True, hide_index=True)
     else:
         st.caption("선택한 주차에 기록된 인바디 데이터가 없습니다.")
-
-    st.markdown("##### 🍽️ 해당 주차 식단 로그")
+        
+    st.markdown("##### 🍽️ 해당 주차 식단 및 컨디션 로그")
     if w_meals:
-        df_w_meal = pd.DataFrame(w_meals)[["timestamp", "foods", "calories", "protein_g", "carbs_g", "fat_g", "gi_burden"]]
-        df_w_meal.columns = ["기록일시", "음식", "칼로리", "단백질(g)", "탄수화물(g)", "지방(g)", "위장부담"]
+        df_w_meal = pd.DataFrame(w_meals)[["timestamp", "foods", "calories", "protein_g", "fat_g", "symptoms"]]
+        df_w_meal.columns = ["기록일시", "음식/구분", "칼로리", "단백질(g)", "지방(g)", "컨디션·부작용"]
         st.dataframe(df_w_meal, use_container_width=True, hide_index=True)
     else:
-        st.caption("선택한 주차에 기록된 식단 데이터가 없습니다.")
+        st.caption("선택한 주차에 기록된 식단 및 컨디션 데이터가 없습니다.")
 
 # ==========================================
 # TAB 3: 월간 전체 모니터링 대시보드
@@ -910,6 +920,25 @@ with tab_monthly:
         st.bar_chart(chart_water)
     else:
         st.info(f"{selected_month}월에 기록된 수분 섭취 데이터가 아직 없습니다.")
+        
+    st.divider()
+
+    # 4) 월간 주요 컨디션 & 부작용 발생 요약
+    st.markdown("#### 🩺 월간 주요 컨디션 & 부작용 빈도")
+    if m_meals:
+        symptom_counts = {}
+        for r in m_meals:
+            raw_sym = str(r.get("symptoms", ""))
+            for s in [x.strip() for x in raw_sym.split(",") if x.strip()]:
+                if s != "없음 (컨디션 양호)":
+                    symptom_counts[s] = symptom_counts.get(s, 0) + 1
+        if symptom_counts:
+            sym_summary = " | ".join([f"**{k}**: {v}회" for k, v in sorted(symptom_counts.items(), key=lambda x: x[1], reverse=True)])
+            st.warning(f"📌 {selected_month}월 기록된 주요 부작용: {sym_summary}")
+        else:
+            st.success(f"✨ {selected_month}월에는 특이 부작용 없이 양호한 컨디션을 유지했습니다!")
+    else:
+        st.info(f"{selected_month}월에 기록된 컨디션 데이터가 아직 없습니다.")
 
 # 하단 의료 면책 및 저작권 고지
 st.divider()
