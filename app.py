@@ -216,7 +216,7 @@ def find_secret_recursive(obj, keyword: str):
                 return found
     return None
 
-
+@st.cache_resource
 def get_worksheets():
     gc = get_gspread_client()
     sheet_url = find_secret_recursive(st.secrets, "docs.google.com/spreadsheets")
