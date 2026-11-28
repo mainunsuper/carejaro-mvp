@@ -308,7 +308,7 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
     models_to_try = [
         "gemini-3.8-flash",
         "gemini-3.8-flash",  # 503 일시 폭주 시 1.5초 대기 후 동일 빠른 모델 1회 재시도
-        "gemini-3.8-pro",    # 계속 혼잡할 경우 상위 Pro 모델로 자동 우회
+        "gemini-3.8-flash",    # 계속 혼잡할 경우 상위 Pro 모델로 자동 우회
     ]
     last_err = None
     for idx, model_name in enumerate(models_to_try):
