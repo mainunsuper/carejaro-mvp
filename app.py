@@ -762,12 +762,97 @@ with tab_today:
         horizontal=True
     )
     
-    if uploaded_file is not None:
+if uploaded_file is not None:
         image = Image.open(uploaded_file)
         st.image(image, caption="업로드된 이미지", use_container_width=True)
         
         if st.button("🔍 AI 자동 판별 · 분석 및 기록 저장", type="primary", use_container_width=True):
-            # ... (기존 이미지 분석 및 저장 코드 그대로 유지) ...
+            with st.spinner("이미지 유형을 판별하고 맞춤 데이터를 분석 중입니다..."):
+                prev_muscle_info = f"{prev_muscle}kg" if prev_muscle else "이전 기록 없음"
+                prompt = f"""
+                당신은 GLP-1 비만치료제(마운자로) 투약자의 근손실과 위장관 부작용을 예방하는 전문 영양·체성분 코치입니다.
+                의학적 처방이나 용량 변경 지시는 절대 하지 마세요.
+
+                먼저 업로드된 이미지가 [음식/음료/영양제 사진]인지 [인바디(InBody) 앱 결과 캡처 또는 체성분 결과지]인지 정확히 판별하여 `image_type`에 'MEAL' 또는 'INBODY'를 반환하세요.
+
+                [사용자 현재 상태]
+                - 현재 체중: {current_weight}kg, 신장: {height_cm}cm (직전 골격근량: {prev_muscle_info}, 일일 목표: 단백질 {target_protein}g / 탄수화물 {target_carbs}g / 지방 상한 {target_fat}g)
+                - 투약 용량: {dose_mg}mg (최근 투약 후 {days_elapsed}일 경과, 추정 체내 잔존량 {active_mg}mg)
+                - 현재 주기 단계: {phase_title}
+                - 오늘 호소하는 컨디션/부작용: {', '.join(symptoms)}
+                - 사용자의 핵심 관리 관심사: {saved_interests} (코칭 피드백과 추천 솔루션 선정 시 이 관심사를 최우선으로 반영하세요)
+
+                [분류별 분석 지침]
+                1. image_type == 'MEAL' 인 경우:
+                   - 사진 속 음식을 한국 표준 1인분 기준으로 분석한 뒤, 실제 섭취 비율({portion_multiplier}배)을 곱한 최종 칼로리·단백질·탄수화물·지방을 계산하세요.
+                   - 현재 약물 주기, 부작용, 관심사에 맞춘 식단 피드백과 보충제/식단 카테고리를 제안하세요.
+                2. image_type == 'INBODY' 인 경우:
+                   - 화면에 표시된 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%), BMI(kg/m2), 기초대사량(kcal) 숫자를 정확히 추출하세요.
+                   - 만약 인바디 앱 설정상 '체지방량(kg)'만 표시되고 '체지방률(%)'이 안 보이면 `body_fat_pct`는 0.0으로, 반대로 '체지방률(%)'만 보이고 '체지방량(kg)'이 안 보이면 `body_fat_kg`는 0.0으로 반환하세요.
+                   - BMI가 화면에 안 보이면 `bmi`는 0.0으로 반환하세요.
+                   - 직전 골격근량({prev_muscle_info}) 및 현재 체중 대비 골격근량 유지 수준을 평가하고, 사용자 관심사에 맞춰 코칭하세요.
+                """
+                
+                try:
+                    response = client.models.generate_content(
+                        model="gemini-3.8-flash",
+                        contents=[image, prompt],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=UnifiedAnalysisResult,
+                            temperature=0.2,
+                        ),
+                    )
+                except Exception as api_err:
+                    st.error(f"Gemini API 호출 오류 상세: {api_err}")
+                    st.stop()
+                
+                result = json.loads(response.text)
+                img_type = result.get("image_type", "MEAL").upper()
+                now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                
+                if img_type == "INBODY":
+                    w_kg = float(result.get("weight_kg", 0.0))
+                    bf_kg = float(result.get("body_fat_kg", 0.0))
+                    bf_pct = float(result.get("body_fat_pct", 0.0))
+                    bmi_val = float(result.get("bmi", 0.0))
+                    
+                    if w_kg > 0:
+                        if bf_kg > 0 and bf_pct <= 0:
+                            result["body_fat_pct"] = round((bf_kg / w_kg) * 100, 1)
+                        elif bf_pct > 0 and bf_kg <= 0:
+                            result["body_fat_kg"] = round(w_kg * (bf_pct / 100), 1)
+                        if bmi_val <= 0 and height_cm > 0:
+                            result["bmi"] = round(w_kg / ((height_cm / 100) ** 2), 1)
+                            
+                    if inbody_ws is not None:
+                        try:
+                            inbody_ws.append_row([
+                                now_ts, user_id, result["weight_kg"], result["skeletal_muscle_kg"],
+                                result["body_fat_kg"], result["body_fat_pct"], result["bmr_kcal"],
+                                result["coaching_feedback"], current_week_label, result["bmi"]
+                            ])
+                            clear_sheet_cache()
+                        except Exception as e:
+                            st.error(f"시트 저장 중 오류 발생: {e}")
+                else:
+                    if meal_ws is not None:
+                        try:
+                            meal_ws.append_row([
+                                now_ts, user_id, current_weight, dose_mg, days_elapsed,
+                                active_mg, ", ".join(symptoms), ", ".join(result["foods_detected"]),
+                                result["calories"], result["protein_g"], result["carbs_g"],
+                                result["fat_g"], result["gi_burden"], result["curation_category"],
+                                current_week_label
+                            ])
+                            clear_sheet_cache()
+                        except Exception as e:
+                            st.error(f"시트 저장 중 오류 발생: {e}")
+                
+                st.session_state["last_analysis"] = result
+                st.session_state["last_prev_muscle"] = prev_muscle
+                clear_sheet_cache()
+                st.rerun()
     
     # 5) 사진이 없을 때 텍스트 한 줄 입력 (사진 업로드 블록 아래로 이동)
     st.markdown("##### ✍️ 사진이 없을 땐 텍스트 한 줄로 바로 기록")
