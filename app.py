@@ -389,13 +389,12 @@ if "logged_in_user" not in st.session_state:
 if not st.session_state.logged_in_user:
     tab_login, tab_register = st.tabs(["🔑 로그인", "🆕 신규 사용자 등록"])
 
-    with tab_login:
+with tab_login:
         with st.form("login_form"):
-            in_uid = st.text_input("닉네임 코드 (예: 다이어트01)", placeholder="등록하신 영문/숫자 코드")
+            in_uid = st.text_input("닉네임 코드 (예: seongguk89)", placeholder="등록하신 영문/숫자 코드")
             in_pw = st.text_input("비밀번호 (8자리 이상)", type="password")
             submitted = st.form_submit_button("접속하기", type="primary", use_container_width=True)
             if submitted:
-if submitted:
                 uid_clean = in_uid.strip()
                 input_clean = in_pw.strip()
                 if not uid_clean or not input_clean:
