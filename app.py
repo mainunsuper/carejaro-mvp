@@ -1,6 +1,8 @@
 import json
 import time
 import hashlib
+import hmac
+import base64
 from datetime import datetime, date
 from typing import List
 
@@ -324,6 +326,30 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
 def hash_password(pw: str) -> str:
     return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
 
+SESSION_TTL_SECONDS = 3600  # 12시간 동안 F5 새로고침 시 로그인 유지 (원하는 시간으로 변경 가능)
+
+def create_session_token(uid: str) -> str:
+    exp = int(time.time()) + SESSION_TTL_SECONDS
+    payload = f"{uid}:{exp}"
+    secret = st.secrets.get("GEMINI_API_KEY", "carejaro_fallback_secret").encode("utf-8")
+    sig = hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+    raw = f"{payload}:{sig}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("utf-8")
+
+def verify_session_token(token: str) -> str | None:
+    try:
+        decoded = base64.urlsafe_b64decode(token.encode("utf-8")).decode("utf-8")
+        uid, exp_str, sig = decoded.split(":")
+        if int(time.time()) > int(exp_str):
+            return None
+        payload = f"{uid}:{exp_str}"
+        secret = st.secrets.get("GEMINI_API_KEY", "carejaro_fallback_secret").encode("utf-8")
+        expected_sig = hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
+        if hmac.compare_digest(sig, expected_sig):
+            return uid
+    except Exception:
+        return None
+    return None
 
 def get_week_label(dt_obj: date) -> str:
     first_day = dt_obj.replace(day=1)
@@ -417,6 +443,16 @@ if "logged_in_user" not in st.session_state:
     st.session_state.logged_in_user = None
 
 if not st.session_state.logged_in_user:
+    saved_token = st.query_params.get("session", "")
+    if saved_token:
+        restored_uid = verify_session_token(saved_token)
+        if restored_uid:
+            st.session_state.logged_in_user = restored_uid
+            st.rerun()
+        else:
+            st.query_params.clear()
+
+if not st.session_state.logged_in_user:
     tab_login, tab_register = st.tabs(["🔑 로그인", "🆕 신규 사용자 등록"])
 
     with tab_login:
@@ -459,6 +495,7 @@ if not st.session_state.logged_in_user:
                         if not is_valid:
                             st.error("비밀번호가 일치하지 않습니다.")
                         else:
+                            st.query_params["session"] = create_session_token(uid_clean)
                             st.session_state.logged_in_user = uid_clean
                             st.rerun()
 
@@ -508,6 +545,7 @@ if not st.session_state.logged_in_user:
                             str(init_dose_count),
                         ])
                         clear_sheet_cache()
+                        st.query_params["session"] = create_session_token(uid_clean)
                         st.session_state.logged_in_user = uid_clean
                         st.rerun()
 
@@ -592,6 +630,7 @@ with st.sidebar:
         st.caption("🎯 목표: " + ", ".join(saved_goals_valid[:3]) + (" 외" if len(saved_goals_valid) > 3 else ""))
 
     if st.button("🚪 로그아웃", use_container_width=True):
+        st.query_params.clear()
         st.session_state.logged_in_user = None
         st.rerun()
 
