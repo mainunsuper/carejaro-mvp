@@ -1176,9 +1176,19 @@ with tab_weekly:
 
     if w_ibs:
         st.markdown("##### ⚖️ 주간 인바디 측정 기록")
-        df_wib = pd.DataFrame(w_ibs)[["timestamp", "weight_kg", "muscle_kg", "fat_kg", "fat_pct"]]
-        df_wib.columns = ["측정일시", "체중(kg)", "골격근(kg)", "체지방량(kg)", "체지방률(%)"]
-        st.dataframe(df_wib, use_container_width=True, hide_index=True)
+        df_wib = pd.DataFrame(w_ibs)
+        col_aliases = {
+            "weight_kg": ["weight_kg", "weight", "체중", "체중(kg)"],
+            "muscle_kg": ["muscle_kg", "skeletal_muscle_kg", "muscle", "골격근량", "골격근(kg)"],
+            "fat_kg": ["fat_kg", "body_fat_mass_kg", "fat_mass", "체지방량", "체지방량(kg)"],
+            "fat_pct": ["fat_pct", "body_fat_pct", "체지방률", "체지방률(%)"],
+        }
+        for std_col, candidates in col_aliases.items():
+            matched_col = next((c for c in candidates if c in df_wib.columns), None)
+            df_wib[std_col] = pd.to_numeric(df_wib[matched_col], errors="coerce").fillna(0) if matched_col else 0.0
+        df_wib_show = df_wib[["timestamp", "weight_kg", "muscle_kg", "fat_kg", "fat_pct"]]
+        df_wib_show.columns = ["측정일시", "체중(kg)", "골격근(kg)", "체지방량(kg)", "체지방률(%)"]
+        st.dataframe(df_wib_show, use_container_width=True, hide_index=True)
 
     if w_conds:
         st.markdown("##### 🩺 주간 컨디션 & 부작용 기록")
@@ -1283,8 +1293,18 @@ with tab_monthly:
 
     if m_ibs:
         df_ib = pd.DataFrame(m_ibs)
-        for col_n in ["weight_kg", "muscle_kg", "fat_kg", "fat_pct"]:
-            df_ib[col_n] = pd.to_numeric(df_ib[col_n], errors="coerce").fillna(0)
+        col_aliases = {
+            "weight_kg": ["weight_kg", "weight", "체중", "체중(kg)"],
+            "muscle_kg": ["muscle_kg", "skeletal_muscle_kg", "muscle", "골격근량", "골격근(kg)"],
+            "fat_kg": ["fat_kg", "body_fat_mass_kg", "fat_mass", "체지방량", "체지방량(kg)"],
+            "fat_pct": ["fat_pct", "body_fat_pct", "체지방률", "체지방률(%)"],
+        }
+        for std_col, candidates in col_aliases.items():
+            matched_col = next((c for c in candidates if c in df_ib.columns), None)
+            if matched_col:
+                df_ib[std_col] = pd.to_numeric(df_ib[matched_col], errors="coerce").fillna(0)
+            else:
+                df_ib[std_col] = 0.0
         df_ib["날짜"] = df_ib["timestamp"].astype(str).str[:10]
 
         first_w, last_w = df_ib["weight_kg"].iloc[0], df_ib["weight_kg"].iloc[-1]
