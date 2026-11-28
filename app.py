@@ -13,7 +13,7 @@ import gspread
 from google.oauth2.service_account import Credentials
 
 # 1. 페이지 설정
-st.set_page_config(page_title="케어자로 - GLP-1 식단·인바디·부작용 코치", page_icon="icon.png", layout="centered")
+st.set_page_config(page_title="케어자로 - GLP-1 식단·인바디·부작용 코치", page_icon="💉", layout="centered")
 
 # 2. Secrets 또는 환경변수 안전 로드
 api_key = os.getenv("GEMINI_API_KEY", "")
@@ -31,12 +31,12 @@ if not api_key:
 
 client = genai.Client(api_key=api_key)
 
-# 3. Google Sheets 연결 및 5개 탭 자동 초기화
+# 3. Google Sheets 연결 및 6개 탭 자동 초기화
 @st.cache_resource
 def get_gsheet_worksheets():
     try:
         if "gcp_service_account" not in st.secrets or "SHEET_ID" not in st.secrets:
-            return None, None, None, None, None, "Secrets에 gcp_service_account 또는 SHEET_ID가 등록되지 않았습니다."
+            return None, None, None, None, None, None, "Secrets에 gcp_service_account 또는 SHEET_ID가 등록되지 않았습니다."
         scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         creds = Credentials.from_service_account_info(dict(st.secrets["gcp_service_account"]), scopes=scopes)
         gc = gspread.authorize(creds)
@@ -72,14 +72,16 @@ def get_gsheet_worksheets():
             water_ws = sh.add_worksheet(title="water_logs", rows=1000, cols=6)
         if not water_ws.row_values(1):
             water_ws.append_row(["timestamp", "user_id", "amount_ml", "week_label"])
-            
-        # user_settings 탭 (비밀번호 해시 포함)
+
+        # user_settings 탭 (비밀번호 해시 + 신장 + 관심사 영구 저장)
         try:
             settings_ws = sh.worksheet("user_settings")
         except gspread.WorksheetNotFound:
-            settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=7)
+            settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=9)
         if not settings_ws.row_values(1):
-            settings_ws.append_row(["user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at", "password_hash"])
+            settings_ws.append_row([
+                "user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at", "password_hash", "height_cm", "interests"
+            ])
 
         # injection_logs 탭
         try:
@@ -90,7 +92,7 @@ def get_gsheet_worksheets():
             injection_ws.append_row([
                 "timestamp", "user_id", "injected_at", "dose_mg", "site", "memo", "week_label"
             ])
-        
+
         # condition_logs 탭 (일별 컨디션·부작용 자동 덮어쓰기 저장용)
         try:
             condition_ws = sh.worksheet("condition_logs")
@@ -107,31 +109,38 @@ def get_gsheet_worksheets():
 
 meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, condition_ws, sheet_error = get_gsheet_worksheets()
 
-# 사용자 투약 설정 저장/업데이트 함수
 def hash_pw(pw: str) -> str:
     return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
 
-def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_hash: str = ""):
+# 사용자 설정 저장/업데이트 함수
+def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_hash: str = "", h_cm: float = 0.0, interests_str: str = ""):
     if ws is None:
         return
     try:
         records = ws.get_all_records()
         row_idx = None
         existing_hash = ""
+        existing_height = 175.0
+        existing_interests = ""
         for idx, r in enumerate(records, start=2):
             if str(r.get("user_id")) == uid:
                 row_idx = idx
                 existing_hash = str(r.get("password_hash", ""))
+                if float(r.get("height_cm", 0) or 0) > 0:
+                    existing_height = float(r.get("height_cm"))
+                existing_interests = str(r.get("interests", ""))
                 break
         final_hash = pw_hash if pw_hash else existing_hash
+        final_height = h_cm if h_cm > 0 else existing_height
+        final_interests = interests_str if interests_str else existing_interests
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         date_str = l_date.strftime("%Y-%m-%d")
         if row_idx:
-            ws.update(f"A{row_idx}:F{row_idx}", [[uid, d_mg, date_str, w_used, now_str, final_hash]])
+            ws.update(f"A{row_idx}:H{row_idx}", [[uid, d_mg, date_str, w_used, now_str, final_hash, final_height, final_interests]])
         else:
-            ws.append_row([uid, d_mg, date_str, w_used, now_str, final_hash])
+            ws.append_row([uid, d_mg, date_str, w_used, now_str, final_hash, final_height, final_interests])
     except Exception as e:
-        st.error(f"투약 설정 저장 중 오류 발생: {e}")
+        st.error(f"사용자 설정 저장 중 오류 발생: {e}")
 
 # 일별 컨디션·부작용 자동 덮어쓰기 저장 함수 (중복 방지)
 def upsert_daily_condition(ws, uid: str, d_mg: float, d_elapsed: int, sym_list: list[str], w_label: str):
@@ -196,7 +205,7 @@ def generate_period_ai_report(period_title: str, summary_payload: dict) -> str:
 
     [리포트 출력 형식 (마크다운)]
     1. **📊 {period_title} 핵심 요약:** 체중·골격근량·체지방 변화와 영양(단백질·수분) 달성률을 2~3문장으로 객관적 평가
-    2. **🔍 부작용 및 근손실 패턴 진단:** 투약 용량·주사 부위·식단(고지방/저단백 여부)·수분 섭취량 간의 상관관계 분석 (데이터가 부족하면 현재 기록 기준 주의점 안내)
+    2. **🔍 부작용 및 근손실 패턴 진단:** 투약 용량·주사 부위·식단(고지방/저단백 여부)·수분 섭취량 간의 상관관계 분석 (사용자의 주요 관심사를 최우선으로 반영)
     3. **🎯 다음 주/다음 달 실천 액션 플랜 (3가지):** 구체적인 수치(단백질 g, 수분 ml, 부위 로테이션 등)를 포함한 실행 지침
     """
     try:
@@ -224,7 +233,7 @@ class UnifiedAnalysisResult(BaseModel):
     body_fat_pct: float = Field(description="INBODY인 경우 추출된 체지방률 (%), MEAL이면 0.0")
     bmi: float = Field(description="INBODY인 경우 추출된 BMI (체질량지수, kg/m2, 없으면 0.0), MEAL이면 0.0")
     bmr_kcal: int = Field(description="INBODY인 경우 추출된 기초대사량 (kcal, 없으면 0), MEAL이면 0")
-    coaching_feedback: str = Field(description="MEAL이면 주기·부작용 맞춤 식단 피드백, INBODY면 체중 대비 골격근량 유지 평가 및 단백질 목표 제안 (2~3문장)")
+    coaching_feedback: str = Field(description="MEAL이면 주기·부작용·관심사 맞춤 식단 피드백, INBODY면 체중 대비 골격근량 유지 평가 및 단백질 목표 제안 (2~3문장)")
     curation_category: str = Field(description="가장 필요한 솔루션 카테고리 코드: WPI_PROTEIN, FIBER_MAGNESIUM, ELECTROLYTE, MEAL_KIT 중 택1")
     curation_reason: str = Field(description="해당 카테고리를 추천하는 영양학적 이유 (1문장)")
 
@@ -255,65 +264,108 @@ CURATION_CATALOG = {
 st.title("💉 케어자로")
 st.caption("식단·인바디·수분까지 한 번에 관리하는 GLP-1 맞춤 코치")
 
-st.sidebar.markdown("### 🔐 사용자 인증")
-user_id = st.sidebar.text_input(
-    "나만의 닉네임 코드",
-    value="",
-    placeholder="예: 다이어터01 (실명 금지)"
-).strip()
-
-user_pw = st.sidebar.text_input(
-    "비밀번호 (4자리 이상 권장)",
-    type="password",
-    value="",
-    placeholder="타인 열람 방지용 비밀번호"
-).strip()
-
-if not user_id or not user_pw:
-    st.info(
-        "👈 좌측 상단 `>` 메뉴를 열어 **나만의 닉네임 코드**와 **비밀번호**를 입력해 주세요.\n\n"
-        "- **처음 사용하시는 분:** 원하는 닉네임과 비밀번호를 입력하면 즉시 전용 계정이 생성됩니다.\n"
-        "- **기존 사용자:** 등록한 닉네임과 비밀번호를 입력하면 내 기록을 불러옵니다."
-    )
-    st.stop()
-
 if sheet_error:
     st.sidebar.warning(f"DB 미연동 모드: {sheet_error}")
 
-# 비밀번호 검증 및 신규/기존 계정 처리
-saved_dose_mg = 5.0
-saved_dose_date = date.today()
-saved_weeks_used = 4
-current_pw_hash = hash_pw(user_pw)
+if "auth_user" not in st.session_state:
+    st.session_state["auth_user"] = None
 
-if settings_ws is not None:
-    try:
-        s_records = settings_ws.get_all_records()
-        user_s = [r for r in s_records if str(r.get("user_id")) == user_id]
-        if user_s:
-            stored_hash = str(user_s[-1].get("password_hash", "")).strip()
-            saved_dose_mg = float(user_s[-1].get("dose_mg", 5.0))
-            saved_weeks_used = int(user_s[-1].get("weeks_used", 4))
-            d_str = str(user_s[-1].get("last_dose_date", ""))
-            if len(d_str) >= 10:
-                saved_dose_date = datetime.strptime(d_str[:10], "%Y-%m-%d").date()
+# 로그인 / 신규 가입 화면
+if not st.session_state["auth_user"]:
+    auth_tab_login, auth_tab_signup = st.tabs(["🔑 기존 회원 로그인", "📝 신규 가입 (10초 컷)"])
+    
+    with auth_tab_login:
+        with st.form("login_form"):
+            in_id = st.text_input("닉네임 코드", placeholder="가입 시 등록한 닉네임").strip()
+            in_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력").strip()
+            btn_login = st.form_submit_button("로그인하기", type="primary", use_container_width=True)
+            
+            if btn_login:
+                if not in_id or not in_pw:
+                    st.warning("닉네임과 비밀번호를 모두 입력해 주세요.")
+                elif settings_ws is not None:
+                    s_records = settings_ws.get_all_records()
+                    user_s = [r for r in s_records if str(r.get("user_id")) == in_id]
+                    if not user_s:
+                        st.error("등록되지 않은 닉네임입니다. '신규 가입' 탭에서 먼저 가입해 주세요.")
+                    else:
+                        stored_hash = str(user_s[-1].get("password_hash", "")).strip()
+                        if not stored_hash:
+                            # 기존 비밀번호 미등록 계정 최초 비밀번호 설정 지원
+                            d_mg = float(user_s[-1].get("dose_mg", 5.0))
+                            w_used = int(user_s[-1].get("weeks_used", 4))
+                            d_str = str(user_s[-1].get("last_dose_date", ""))
+                            l_dt = datetime.strptime(d_str[:10], "%Y-%m-%d").date() if len(d_str) >= 10 else date.today()
+                            save_user_settings(settings_ws, in_id, d_mg, l_dt, w_used, hash_pw(in_pw))
+                            st.session_state["auth_user"] = in_id
+                            st.rerun()
+                        elif stored_hash == hash_pw(in_pw):
+                            st.session_state["auth_user"] = in_id
+                            st.rerun()
+                        else:
+                            st.error("비밀번호가 일치하지 않습니다.")
+
+    with auth_tab_signup:
+        with st.form("signup_form"):
+            st.caption("개인정보 보호를 위해 실명이나 연락처 대신 임의의 닉네임을 사용해 주세요.")
+            new_id = st.text_input("사용할 닉네임 코드 *", placeholder="예: 다이어터01").strip()
+            new_pw = st.text_input("비밀번호 설정 (4자리 이상 권장) *", type="password").strip()
+            
+            sc1, sc2 = st.columns(2)
+            with sc1:
+                new_height = st.number_input("신장 (cm) * · BMI 자동계산용", min_value=130.0, max_value=220.0, value=170.0, step=0.5)
+                new_dose = st.selectbox("현재 투약 용량 (mg)", [2.5, 5.0, 7.5, 10.0, 12.5, 15.0], index=0)
+            with sc2:
+                new_dose_date = st.date_input("최근 주사일", value=date.today())
+                new_weeks = st.number_input("현재 용량 유지 주차", min_value=1, max_value=52, value=1)
                 
-            if not stored_hash:
-                # 기존에 비밀번호 없이 등록된 계정(예: SGH_01) 최초 비밀번호 설정
-                save_user_settings(settings_ws, user_id, saved_dose_mg, saved_dose_date, saved_weeks_used, current_pw_hash)
-                st.sidebar.success("✅ 기존 계정에 비밀번호가 안전하게 등록되었습니다.")
-            elif stored_hash != current_pw_hash:
-                st.error("🚫 이미 사용 중인 닉네임이거나 비밀번호가 일치하지 않습니다. 다른 닉네임을 사용하거나 비밀번호를 확인해 주세요.")
-                st.stop()
-        else:
-            # 완전히 새로운 닉네임 -> 최초 접속 시 자동 등록
-            save_user_settings(settings_ws, user_id, saved_dose_mg, saved_dose_date, saved_weeks_used, current_pw_hash)
-            st.sidebar.success("🎉 신규 닉네임과 비밀번호가 등록되었습니다!")
-    except Exception as e:
-        st.sidebar.warning(f"인증 확인 지연: {e}")
+            interest_options = [
+                "💪 근손실 방어 & 체지방 감량",
+                "🤢 위장 부작용 완화 (울렁거림·변비)",
+                "🥗 간편식 & 외식 메뉴 가이드",
+                "🏋️ 운동 병행 퍼포먼스",
+                "💧 수분 & 피로·어지럼증 관리",
+                "📉 정체기 돌파 & 유지어터 준비"
+            ]
+            new_interests = st.multiselect(
+                "주요 관심사 · 관리 목표 (복수 선택 가능)",
+                interest_options,
+                default=["💪 근손실 방어 & 체지방 감량"]
+            )
+                
+            btn_signup = st.form_submit_button("가입 완료 및 시작하기", type="primary", use_container_width=True)
+            
+            if btn_signup:
+                if not new_id or not new_pw:
+                    st.warning("닉네임과 비밀번호는 필수 입력 항목입니다.")
+                elif settings_ws is not None:
+                    s_records = settings_ws.get_all_records()
+                    if any(str(r.get("user_id")) == new_id for r in s_records):
+                        st.error("이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.")
+                    else:
+                        save_user_settings(
+                            settings_ws,
+                            new_id,
+                            new_dose,
+                            new_dose_date,
+                            int(new_weeks),
+                            hash_pw(new_pw),
+                            float(new_height),
+                            ", ".join(new_interests)
+                        )
+                        st.session_state["auth_user"] = new_id
+                        st.toast("🎉 가입이 완료되었습니다!")
+                        st.rerun()
+    st.stop()
 
-# 전체 기록 로드 (사용자별 필터링)
-meal_records, ib_records, water_records, inj_records = [], [], [], []
+# 인증 완료 후 사용자 데이터 로드
+user_id = st.session_state["auth_user"]
+st.sidebar.success(f"👤 **{user_id}** 님 접속 중")
+if st.sidebar.button("로그아웃", use_container_width=True):
+    st.session_state["auth_user"] = None
+    st.rerun()
+
+meal_records, ib_records, water_records, inj_records, cond_records = [], [], [], [], []
 if meal_ws is not None:
     try:
         meal_records = [r for r in meal_ws.get_all_records() if str(r.get("user_id")) == user_id]
@@ -334,11 +386,19 @@ if injection_ws is not None:
         inj_records = [r for r in injection_ws.get_all_records() if str(r.get("user_id")) == user_id]
     except Exception:
         pass
+if condition_ws is not None:
+    try:
+        cond_records = [r for r in condition_ws.get_all_records() if str(r.get("user_id")) == user_id]
+    except Exception:
+        pass
 
-# 저장된 사용자 투약 설정 로드
+# 저장된 사용자 투약 및 신체 설정 로드
 saved_dose_mg = 5.0
 saved_dose_date = date.today()
 saved_weeks_used = 4
+saved_height_cm = 175.0
+saved_interests = "근손실 방어 & 체지방 감량"
+
 if settings_ws is not None:
     try:
         s_records = settings_ws.get_all_records()
@@ -346,35 +406,39 @@ if settings_ws is not None:
         if user_s:
             saved_dose_mg = float(user_s[-1].get("dose_mg", 5.0))
             saved_weeks_used = int(user_s[-1].get("weeks_used", 4))
+            if float(user_s[-1].get("height_cm", 0) or 0) > 0:
+                saved_height_cm = float(user_s[-1].get("height_cm"))
+            if str(user_s[-1].get("interests", "")).strip():
+                saved_interests = str(user_s[-1].get("interests")).strip()
             d_str = str(user_s[-1].get("last_dose_date", ""))
             if len(d_str) >= 10:
                 saved_dose_date = datetime.strptime(d_str[:10], "%Y-%m-%d").date()
     except Exception:
         pass
 
-# 최신 체중 및 이전 골격근량 추출
 latest_weight = float(ib_records[-1]["weight_kg"]) if ib_records else 82.0
 prev_muscle = float(ib_records[-1]["skeletal_muscle_kg"]) if (ib_records and float(ib_records[-1].get("skeletal_muscle_kg", 0)) > 0) else None
 
 dose_options = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
 default_dose_idx = dose_options.index(saved_dose_mg) if saved_dose_mg in dose_options else 1
 
-with st.expander("⚙️ 내 투약 및 목표 설정 (자동 저장됨)", expanded=False):
+with st.expander("⚙️ 내 투약 및 신체 설정 (수정 시 자동 저장)", expanded=False):
     col1, col2 = st.columns(2)
     with col1:
         current_weight = st.number_input("현재 체중 (kg) · 인바디 자동연동", min_value=40.0, max_value=200.0, value=latest_weight, step=0.1)
-        height_cm = st.number_input("신장 (cm) · BMI 계산용", min_value=130.0, max_value=220.0, value=175.0, step=0.5)
+        height_cm = st.number_input("신장 (cm) · BMI 자동계산용", min_value=130.0, max_value=220.0, value=saved_height_cm, step=0.5)
         dose_mg = st.selectbox("현재 투약 용량 (mg)", dose_options, index=default_dose_idx)
     with col2:
         last_dose_date = st.date_input("최근 주사일", value=saved_dose_date)
         weeks_used = st.number_input("해당 용량 유지 주차", min_value=1, max_value=52, value=saved_weeks_used)
+        st.caption(f"🎯 **등록된 관심사:**\n{saved_interests}")
         
-    if st.button("💾 투약 설정 저장하기", use_container_width=True):
-        save_user_settings(settings_ws, user_id, dose_mg, last_dose_date, weeks_used)
-        st.toast("✅ 투약 설정이 구글 시트에 영구 저장되었습니다!")
+    if st.button("💾 내 설정 저장하기", use_container_width=True):
+        save_user_settings(settings_ws, user_id, dose_mg, last_dose_date, weeks_used, h_cm=height_cm)
+        st.toast("✅ 설정이 영구 저장되었습니다!")
         st.rerun()
 
-# 탄·단·지 및 수분 일일 권장 목표 계산
+# 일일 권장 목표 계산
 target_protein = round(current_weight * 1.5)
 target_carbs = round(current_weight * 1.5)
 target_fat = round(current_weight * 0.6)
@@ -407,7 +471,6 @@ with tab_today:
     st.caption(f"현재 추정 체내 약물 잔존량: **{active_mg}mg** | 기준 주차: {current_week_label}")
     st.info(f"**{phase_title}**\n\n{phase_guide}")
 
-    # 오늘 누적 탄·단·지·칼로리·수분 집계
     today_str = datetime.now().strftime("%Y-%m-%d")
     today_cal = sum(int(r.get("calories", 0)) for r in meal_records if str(r.get("timestamp", "")).startswith(today_str))
     today_pro = round(sum(float(r.get("protein_g", 0)) for r in meal_records if str(r.get("timestamp", "")).startswith(today_str)), 1)
@@ -452,15 +515,8 @@ with tab_today:
                 st.rerun()
 
     st.divider()
-    
-    # 오늘 저장된 컨디션 불러오기 (새로고침해도 선택 상태 유지)
-    cond_records = []
-    if condition_ws is not None:
-        try:
-            cond_records = [r for r in condition_ws.get_all_records() if str(r.get("user_id")) == user_id]
-        except Exception:
-            pass
-            
+
+    # 3) 컨디션 및 부작용 체크 (1개 통합 · 선택 시 자동 덮어쓰기 저장)
     today_cond = [r for r in cond_records if str(r.get("date")) == today_str]
     default_syms = [x.strip() for x in str(today_cond[-1].get("symptoms", "")).split(",") if x.strip()] if today_cond else ["없음 (컨디션 양호)"]
 
@@ -506,20 +562,21 @@ with tab_today:
                 먼저 업로드된 이미지가 [음식/음료/영양제 사진]인지 [인바디(InBody) 앱 결과 캡처 또는 체성분 결과지]인지 정확히 판별하여 `image_type`에 'MEAL' 또는 'INBODY'를 반환하세요.
 
                 [사용자 현재 상태]
-                - 현재 체중: {current_weight}kg (직전 골격근량: {prev_muscle_info}, 일일 목표: 단백질 {target_protein}g / 탄수화물 {target_carbs}g / 지방 상한 {target_fat}g)
+                - 현재 체중: {current_weight}kg, 신장: {height_cm}cm (직전 골격근량: {prev_muscle_info}, 일일 목표: 단백질 {target_protein}g / 탄수화물 {target_carbs}g / 지방 상한 {target_fat}g)
                 - 투약 용량: {dose_mg}mg (최근 투약 후 {days_elapsed}일 경과, 추정 체내 잔존량 {active_mg}mg)
                 - 현재 주기 단계: {phase_title}
                 - 오늘 호소하는 컨디션/부작용: {', '.join(symptoms)}
+                - 사용자의 핵심 관리 관심사: {saved_interests} (코칭 피드백과 추천 솔루션 선정 시 이 관심사를 최우선으로 반영하세요)
 
                 [분류별 분석 지침]
                 1. image_type == 'MEAL' 인 경우:
                    - 사진 속 음식을 한국 표준 1인분 기준으로 분석한 뒤, 실제 섭취 비율({portion_multiplier}배)을 곱한 최종 칼로리·단백질·탄수화물·지방을 계산하세요.
-                   - 현재 약물 주기와 부작용, 남은 탄·단·지 목표에 맞춘 식단 피드백과 보충제/식단 카테고리를 제안하세요.
+                   - 현재 약물 주기, 부작용, 관심사에 맞춘 식단 피드백과 보충제/식단 카테고리를 제안하세요.
                 2. image_type == 'INBODY' 인 경우:
                    - 화면에 표시된 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%), BMI(kg/m2), 기초대사량(kcal) 숫자를 정확히 추출하세요.
                    - 만약 인바디 앱 설정상 '체지방량(kg)'만 표시되고 '체지방률(%)'이 안 보이면 `body_fat_pct`는 0.0으로, 반대로 '체지방률(%)'만 보이고 '체지방량(kg)'이 안 보이면 `body_fat_kg`는 0.0으로 반환하세요.
                    - BMI가 화면에 안 보이면 `bmi`는 0.0으로 반환하세요.
-                   - 직전 골격근량({prev_muscle_info}) 및 현재 체중 대비 골격근량 유지 수준을 평가하고, 근손실 방어를 위한 단백질 섭취 전략을 코칭하세요.
+                   - 직전 골격근량({prev_muscle_info}) 및 현재 체중 대비 골격근량 유지 수준을 평가하고, 사용자 관심사에 맞춰 코칭하세요.
                 """
                 
                 try:
@@ -618,7 +675,7 @@ with tab_today:
             st.caption("※ 이 추천은 제휴 마케팅 활동의 일환으로, 구매 시 일정액의 수수료를 제공받을 수 있습니다.")
 
 # ==========================================
-# TAB 2: 주별 상세 기록 (투약 부위·시간 + 주간 식단/인바디 통합)
+# TAB 2: 주별 상세 기록 (투약 부위·시간 + 주간 식단/인바디/AI 리포트)
 # ==========================================
 with tab_weekly:
     st.subheader("🗓️ 주별 상세 기록 & 투약 부위 관리")
@@ -683,7 +740,7 @@ with tab_weekly:
     st.divider()
 
     all_weeks = set([current_week_label])
-    for r in meal_records + ib_records + water_records + inj_records:
+    for r in meal_records + ib_records + water_records + inj_records + cond_records:
         wl = r.get("week_label")
         if wl:
             all_weeks.add(str(wl))
@@ -711,6 +768,7 @@ with tab_weekly:
     w_meals = [r for r in meal_records if match_week(r)]
     w_inbody = [r for r in ib_records if match_week(r)]
     w_water = [r for r in water_records if match_week(r)]
+    w_cond = [r for r in cond_records if match_week(r)]
 
     wk_pro = round(sum(float(r.get("protein_g", 0)) for r in w_meals), 1)
     wk_carb = round(sum(float(r.get("carbs_g", 0)) for r in w_meals), 1)
@@ -728,6 +786,7 @@ with tab_weekly:
         with st.spinner(f"{selected_week} 데이터를 분석하여 맞춤 코칭 리포트를 생성 중입니다..."):
             weekly_payload = {
                 "주차": selected_week,
+                "주요_관심사": saved_interests,
                 "일일_목표_단백질_g": target_protein,
                 "일일_권장_수분_ml": target_water,
                 "주간_누적_영양": {
@@ -741,12 +800,16 @@ with tab_weekly:
                     {"일시": r.get("injected_at"), "용량_mg": r.get("dose_mg"), "부위": r.get("site"), "메모": r.get("memo")}
                     for r in w_inj
                 ],
+                "일별_컨디션_부작용": [
+                    {"날짜": r.get("date"), "투약경과일": r.get("days_elapsed"), "증상": r.get("symptoms")}
+                    for r in w_cond
+                ],
                 "인바디_기록": [
                     {"일시": r.get("timestamp"), "체중_kg": r.get("weight_kg"), "골격근_kg": r.get("skeletal_muscle_kg"), "체지방률_pct": r.get("body_fat_pct")}
                     for r in w_inbody
                 ],
-                "식단_및_부작용_상세": [
-                    {"일시": r.get("timestamp"), "투약경과일": r.get("days_elapsed"), "부작용": r.get("symptoms"), "음식": r.get("foods"), "칼로리": r.get("calories"), "단백질_g": r.get("protein_g"), "지방_g": r.get("fat_g"), "위장부담": r.get("gi_burden")}
+                "식단_상세": [
+                    {"일시": r.get("timestamp"), "음식": r.get("foods"), "칼로리": r.get("calories"), "단백질_g": r.get("protein_g"), "지방_g": r.get("fat_g"), "위장부담": r.get("gi_burden")}
                     for r in w_meals
                 ]
             }
@@ -781,14 +844,14 @@ with tab_weekly:
         st.dataframe(df_w_ib_show, use_container_width=True, hide_index=True)
     else:
         st.caption("선택한 주차에 기록된 인바디 데이터가 없습니다.")
-        
-    st.markdown("##### 🍽️ 해당 주차 식단 및 컨디션 로그")
+
+    st.markdown("##### 🍽️ 해당 주차 식단 로그")
     if w_meals:
-        df_w_meal = pd.DataFrame(w_meals)[["timestamp", "foods", "calories", "protein_g", "fat_g", "symptoms"]]
-        df_w_meal.columns = ["기록일시", "음식/구분", "칼로리", "단백질(g)", "지방(g)", "컨디션·부작용"]
+        df_w_meal = pd.DataFrame(w_meals)[["timestamp", "foods", "calories", "protein_g", "carbs_g", "fat_g", "gi_burden"]]
+        df_w_meal.columns = ["기록일시", "음식", "칼로리", "단백질(g)", "탄수화물(g)", "지방(g)", "위장부담"]
         st.dataframe(df_w_meal, use_container_width=True, hide_index=True)
     else:
-        st.caption("선택한 주차에 기록된 식단 및 컨디션 데이터가 없습니다.")
+        st.caption("선택한 주차에 기록된 식단 데이터가 없습니다.")
 
 # ==========================================
 # TAB 3: 월간 전체 모니터링 대시보드
@@ -797,7 +860,7 @@ with tab_monthly:
     st.subheader("📅 월간 전체 상태 모니터링")
     
     all_months = set([datetime.now().strftime("%Y-%m")])
-    for r in meal_records + ib_records + water_records:
+    for r in meal_records + ib_records + water_records + cond_records:
         ts = str(r.get("timestamp", ""))
         if len(ts) >= 7:
             all_months.add(ts[:7])
@@ -805,24 +868,33 @@ with tab_monthly:
     sorted_months = sorted(list(all_months), reverse=True)
     selected_month = st.selectbox("모니터링할 월을 선택하세요", sorted_months, index=0)
 
+    m_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(selected_month)]
+    m_inbody = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
+    m_water = [r for r in water_records if str(r.get("timestamp", "")).startswith(selected_month)]
+    m_cond = [r for r in cond_records if str(r.get("date", "")).startswith(selected_month)]
+
     # 월간 AI 종합 브리핑 리포트
     if st.button(f"🧠 {selected_month}월 AI 종합 분석 및 진료 브리핑 생성", key="btn_monthly_ai", use_container_width=True):
         with st.spinner(f"{selected_month}월 전체 기록을 종합 분석 중입니다..."):
             monthly_payload = {
                 "대상월": selected_month,
+                "주요_관심사": saved_interests,
                 "일일_목표_단백질_g": target_protein,
                 "일일_권장_수분_ml": target_water,
                 "월간_인바디_추이": [
                     {"일시": r.get("timestamp"), "체중_kg": r.get("weight_kg"), "골격근_kg": r.get("skeletal_muscle_kg"), "체지방량_kg": r.get("body_fat_kg"), "체지방률_pct": r.get("body_fat_pct"), "BMI": r.get("bmi")}
                     for r in m_inbody
                 ],
+                "월간_컨디션_기록": [
+                    {"날짜": r.get("date"), "투약경과일": r.get("days_elapsed"), "증상": r.get("symptoms")}
+                    for r in m_cond
+                ],
                 "월간_식단_요약": {
                     "총_기록_끼니수": len(m_meals),
                     "누적_단백질_g": round(sum(float(r.get("protein_g", 0)) for r in m_meals), 1),
                     "누적_탄수화물_g": round(sum(float(r.get("carbs_g", 0)) for r in m_meals), 1),
                     "누적_지방_g": round(sum(float(r.get("fat_g", 0)) for r in m_meals), 1),
-                    "고부담_식사_횟수": sum(1 for r in m_meals if r.get("gi_burden") == "높음"),
-                    "주요_호소_부작용": list(set(str(r.get("symptoms", "")) for r in m_meals if r.get("symptoms")))
+                    "고부담_식사_횟수": sum(1 for r in m_meals if r.get("gi_burden") == "높음")
                 },
                 "월간_수분_요약": {
                     "총_섭취량_ml": sum(int(r.get("amount_ml", 0)) for r in m_water),
@@ -834,10 +906,6 @@ with tab_monthly:
     if f"monthly_report_{selected_month}" in st.session_state:
         with st.container(border=True):
             st.markdown(st.session_state[f"monthly_report_{selected_month}"])
-
-    m_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(selected_month)]
-    m_inbody = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
-    m_water = [r for r in water_records if str(r.get("timestamp", "")).startswith(selected_month)]
 
     # 1) 월간 체중 · 골격근량 · 체지방량 & 체지방률 · BMI 변화 추이
     st.markdown("#### 📉 월간 체중 · 골격근량 · 체지방 변화 추이")
@@ -869,7 +937,7 @@ with tab_monthly:
         mc3.metric("체지방률 변화", f"{last_pct} %", delta=f"{round(last_pct - first_pct, 1)} %", delta_color="inverse")
         mc4.metric("BMI 변화", f"{last_bmi}", delta=f"{round(last_bmi - first_bmi, 1)}", delta_color="inverse")
         
-        # 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정 (Y축 0부터 10 단위 라벨 전체 표시)
+        # 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정 (Y축 0부터 10 단위)
         order_kg = ["체중(kg)", "골격근량(kg)", "체지방량(kg)"]
         df_kg_melt = df_ib_grouped.rename(columns={
             "weight_kg": "체중(kg)",
@@ -896,7 +964,7 @@ with tab_monthly:
         ).properties(height=320)
         st.altair_chart(chart_kg, use_container_width=True)
         
-        # 차트 2: 체지방률(%) & BMI 추이 (Y축 0부터 5 단위 라벨 전체 표시)
+        # 차트 2: 체지방률(%) & BMI 추이 (Y축 0부터 5 단위)
         st.caption("📊 월간 체지방률(%) 및 BMI 변화 추이")
         order_idx = ["체지방률(%)", "BMI"]
         df_idx_melt = df_ib_grouped.rename(columns={
@@ -961,14 +1029,14 @@ with tab_monthly:
         st.bar_chart(chart_water)
     else:
         st.info(f"{selected_month}월에 기록된 수분 섭취 데이터가 아직 없습니다.")
-        
+
     st.divider()
 
     # 4) 월간 주요 컨디션 & 부작용 발생 요약
     st.markdown("#### 🩺 월간 주요 컨디션 & 부작용 빈도")
-    if m_meals:
+    if m_cond:
         symptom_counts = {}
-        for r in m_meals:
+        for r in m_cond:
             raw_sym = str(r.get("symptoms", ""))
             for s in [x.strip() for x in raw_sym.split(",") if x.strip()]:
                 if s != "없음 (컨디션 양호)":
