@@ -517,6 +517,55 @@ with st.sidebar.expander("🚨 회원 탈퇴 (데이터 영구 삭제)", expande
                     st.toast("회원 탈퇴 및 모든 데이터 삭제가 완료되었습니다.")
                     st.rerun()
 
+ADMIN_ID = "Admin"  # 관리자 전용 닉네임 코드
+
+if user_id == ADMIN_ID:
+    with st.sidebar.expander("🛡️ 관리자 데이터 강제 정리", expanded=False):
+        st.caption("관리자 전용: 특정 사용자 삭제 또는 닉네임 누락/오류 행 일괄 정리")
+        
+        # 1) 등록된 전체 사용자 목록 조회 및 특정 계정 강제 삭제
+        all_users = sorted(list(set(
+            str(r.get("user_id", "")).strip()
+            for r in safe_get_records(settings_ws)
+            if str(r.get("user_id", "")).strip()
+        )))
+        target_del_user = st.selectbox("강제 삭제할 닉네임 선택", ["(선택 안 함)"] + all_users, key="admin_del_user")
+        if st.button("선택 계정 전체 데이터 강제 삭제", use_container_width=True):
+            if target_del_user != "(선택 안 함)":
+                delete_user_account(
+                    [settings_ws, meal_ws, inbody_ws, water_ws, injection_ws, condition_ws],
+                    target_del_user
+                )
+                st.toast(f"🗑️ [{target_del_user}] 계정의 모든 데이터가 강제 삭제되었습니다.")
+                st.rerun()
+
+        st.divider()
+
+        # 2) user_id가 비어있거나 등록되지 않은 고아(이상) 데이터 일괄 삭제
+        if st.button("🧹 닉네임 누락 · 미등록 이상 데이터 일괄 삭제", use_container_width=True):
+            valid_users = set(all_users)
+            for ws in [meal_ws, inbody_ws, water_ws, injection_ws, condition_ws]:
+                if ws is None:
+                    continue
+                try:
+                    rows = ws.get_all_values()
+                    if len(rows) < 2:
+                        continue
+                    headers = [h.strip() for h in rows[0]]
+                    if "user_id" not in headers:
+                        continue
+                    uid_col = headers.index("user_id")
+                    bad_rows = [
+                        idx for idx, r in enumerate(rows[1:], start=2)
+                        if uid_col >= len(r) or str(r[uid_col]).strip() not in valid_users
+                    ]
+                    for r_idx in sorted(bad_rows, reverse=True):
+                        ws.delete_rows(r_idx)
+                except Exception as e:
+                    st.error(f"정리 중 오류 ({ws.title}): {e}")
+            st.toast("🧹 미등록/오류 데이터 행이 모두 정리되었습니다.")
+            st.rerun()
+
 # 현재 활성 상태 변수
 current_weight = latest_weight
 height_cm = saved_height_cm
