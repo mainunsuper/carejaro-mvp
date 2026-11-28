@@ -13,7 +13,7 @@ import gspread
 from google.oauth2.service_account import Credentials
 
 # 1. 페이지 설정
-st.set_page_config(page_title="케어자로 - GLP-1 식단·인바디·부작용 코치", page_icon="💉", layout="centered")
+st.set_page_config(page_title="케어자로 - GLP-1 식단·인바디·부작용 코치", page_icon="icon.png", layout="centered")
 
 # 2. Secrets 또는 환경변수 안전 로드
 api_key = os.getenv("GEMINI_API_KEY", "")
