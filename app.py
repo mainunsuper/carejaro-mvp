@@ -546,6 +546,48 @@ with st.sidebar:
         st.rerun()
 
     st.divider()
+    if user_id == "admin01":
+        st.divider()
+        with st.expander("🛠️ 관리자 패널 · 사용자 계정 관리", expanded=True):
+            all_u_list = safe_get_records("user_settings")
+            target_uids = [
+                str(u.get("user_id") or list(u.values())[0]).strip()
+                for u in all_u_list
+                if str(u.get("user_id") or list(u.values())[0]).strip() not in ("", "admin")
+            ]
+            st.caption(f"현재 등록된 일반 사용자: **{len(target_uids)}명**")
+            if target_uids:
+                del_target_uid = st.selectbox(
+                    "삭제할 사용자 코드 선택",
+                    target_uids,
+                    key="admin_del_target_uid",
+                )
+                confirm_admin_del = st.checkbox(
+                    f"'{del_target_uid}' 계정 및 모든 기록 영구 삭제 확인",
+                    key="admin_del_confirm_chk",
+                )
+                if st.button(
+                    "🗑️ 선택한 계정 일괄 삭제",
+                    key="btn_admin_delete_user",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    if not confirm_admin_del:
+                        st.warning("위 영구 삭제 확인 체크박스를 먼저 선택해 주세요.")
+                    else:
+                        for _, ws in ws_map.items():
+                            rows = ws.get_all_values()
+                            if len(rows) > 1:
+                                h = rows[0]
+                                u_col = h.index("user_id") if "user_id" in h else 0
+                                for idx in range(len(rows) - 1, 0, -1):
+                                    if len(rows[idx]) > u_col and rows[idx][u_col].strip() == del_target_uid:
+                                        ws.delete_rows(idx + 1)
+                        clear_sheet_cache()
+                        st.success(f"'{del_target_uid}' 계정의 모든 데이터가 삭제되었습니다.")
+                        st.rerun()
+            else:
+                st.info("삭제 가능한 일반 사용자 계정이 없습니다.")
     with st.expander("⚠️ 회원 탈퇴 및 기록 삭제"):
         st.caption("탈퇴 시 모든 기록이 삭제되며 복구할 수 없습니다.")
         del_pw = st.text_input("비밀번호 확인", type="password", key="del_pw_input")
@@ -934,14 +976,17 @@ with tab_weekly:
     all_weeks = sorted(
         list(
             {current_week_label}
+            | {r.get("week_label", "") for r in dose_records if r.get("week_label")}
             | {r.get("week_label", "") for r in meal_records if r.get("week_label")}
             | {r.get("week_label", "") for r in water_records if r.get("week_label")}
             | {r.get("week_label", "") for r in ib_records if r.get("week_label")}
+            | {r.get("week_label", "") for r in cond_records if r.get("week_label")}
         ),
         reverse=True,
     )
     selected_week = st.selectbox("조회할 주차 선택", all_weeks, index=0)
 
+    w_doses = [r for r in dose_records if r.get("week_label") == selected_week]
     w_meals = [r for r in meal_records if r.get("week_label") == selected_week]
     w_waters = [r for r in water_records if r.get("week_label") == selected_week]
     w_ibs = [r for r in ib_records if r.get("week_label") == selected_week]
@@ -949,35 +994,104 @@ with tab_weekly:
 
     if w_meals:
         df_wm = pd.DataFrame(w_meals)
-        df_wm["calories"] = pd.to_numeric(df_wm["calories"], errors="coerce").fillna(0)
-        df_wm["protein"] = pd.to_numeric(df_wm["protein"], errors="coerce").fillna(0)
-        df_wm["date"] = df_wm["timestamp"].astype(str).str[:10]
-        daily_m = df_wm.groupby("date", as_index=False)[["calories", "protein"]].sum()
+        for col in ["calories", "protein", "carbs", "fat"]:
+            df_wm[col] = pd.to_numeric(df_wm[col], errors="coerce").fillna(0)
+        df_wm["날짜"] = df_wm["timestamp"].astype(str).str[:10]
+        daily_m = df_wm.groupby("날짜", as_index=False)[["calories", "protein", "carbs", "fat"]].sum()
         avg_kcal = int(daily_m["calories"].mean())
         avg_prot = round(daily_m["protein"].mean(), 1)
     else:
+        daily_m = pd.DataFrame()
         avg_kcal, avg_prot = 0, 0.0
 
     if w_waters:
         df_ww = pd.DataFrame(w_waters)
         df_ww["amount_ml"] = pd.to_numeric(df_ww["amount_ml"], errors="coerce").fillna(0)
-        df_ww["date"] = df_ww["timestamp"].astype(str).str[:10]
-        df_w_daily = df_ww.groupby("date", as_index=False)["amount_ml"].sum()
+        df_ww["날짜"] = df_ww["timestamp"].astype(str).str[:10]
+        df_w_daily = df_ww.groupby("날짜", as_index=False)["amount_ml"].sum()
         avg_water = int(df_w_daily["amount_ml"].mean())
     else:
+        df_w_daily = pd.DataFrame()
         avg_water = 0
 
-    wc1, wc2, wc3 = st.columns(3)
-    wc1.metric("주간 일평균 열량", f"{avg_kcal:,} kcal")
-    wc2.metric("주간 일평균 단백질", f"{avg_prot} g")
-    wc3.metric("주간 일평균 수분", f"{avg_water:,} ml")
+    wc1, wc2, wc3, wc4 = st.columns(4)
+    wc1.metric("주간 투약 횟수", f"{len(w_doses)} 회")
+    wc2.metric("일평균 열량", f"{avg_kcal:,} kcal")
+    wc3.metric("일평균 단백질", f"{avg_prot} g")
+    wc4.metric("일평균 수분", f"{avg_water:,} ml")
 
+    # 1) 일별 칼로리 · 단백질 추이 그래프
+    if not daily_m.empty:
+        st.markdown("##### 📊 일별 칼로리 & 단백질 섭취 추이")
+        c_chart1, c_chart2 = st.columns(2)
+        with c_chart1:
+            kcal_bar = (
+                alt.Chart(daily_m)
+                .mark_bar(color="#0284C7", cornerRadiusTopLeft=6, cornerRadiusTopRight=6)
+                .encode(
+                    x=alt.X("날짜:N", title="날짜"),
+                    y=alt.Y("calories:Q", title="열량 (kcal)"),
+                    tooltip=["날짜", "calories"],
+                )
+                .properties(height=180)
+            )
+            st.altair_chart(kcal_bar, use_container_width=True)
+        with c_chart2:
+            prot_bar = (
+                alt.Chart(daily_m)
+                .mark_bar(color="#0D9488", cornerRadiusTopLeft=6, cornerRadiusTopRight=6)
+                .encode(
+                    x=alt.X("날짜:N", title="날짜"),
+                    y=alt.Y("protein:Q", title="단백질 (g)"),
+                    tooltip=["날짜", "protein"],
+                )
+                .properties(height=180)
+            )
+            st.altair_chart(prot_bar, use_container_width=True)
+
+    # 2) 일별 수분 섭취 추이 그래프
+    if not df_w_daily.empty:
+        st.markdown("##### 💧 일별 수분 섭취량 추이")
+        water_bar = (
+            alt.Chart(df_w_daily)
+            .mark_bar(color="#38BDF8", cornerRadiusTopLeft=6, cornerRadiusTopRight=6)
+            .encode(
+                x=alt.X("날짜:N", title="날짜"),
+                y=alt.Y("amount_ml:Q", title="수분 섭취량 (ml)"),
+                tooltip=["날짜", "amount_ml"],
+            )
+            .properties(height=170)
+        )
+        st.altair_chart(water_bar, use_container_width=True)
+
+    # 3) 주간 주사 기록 내역
+    if w_doses:
+        st.markdown("##### 💉 주간 투약 이력")
+        df_wd = pd.DataFrame(w_doses)[["dose_datetime", "dose_mg", "injection_site"]]
+        df_wd.columns = ["투약 일시", "용량(mg)", "주사 부위"]
+        st.dataframe(df_wd, use_container_width=True, hide_index=True)
+
+    # 4) 주간 식단 상세 로그
     if w_meals:
         st.markdown("##### 🍽️ 주간 식단 상세 로그")
-        df_show = pd.DataFrame(w_meals)[["timestamp", "meal_type", "foods", "calories", "protein", "gi_burden"]]
-        df_show.columns = ["일시", "구분", "음식/영양제", "칼로리(kcal)", "단백질(g)", "위장부담"]
+        df_show = pd.DataFrame(w_meals)[["timestamp", "meal_type", "foods", "calories", "protein", "carbs", "fat", "gi_burden"]]
+        df_show.columns = ["일시", "구분", "음식/영양제", "칼로리", "단백질(g)", "탄수(g)", "지방(g)", "위장부담"]
         st.dataframe(df_show, use_container_width=True, hide_index=True)
 
+    # 5) 주간 인바디 & 컨디션 로그
+    if w_ibs:
+        st.markdown("##### ⚖️ 주간 인바디 측정 기록")
+        df_wib = pd.DataFrame(w_ibs)[["timestamp", "weight_kg", "muscle_kg", "fat_kg", "fat_pct"]]
+        df_wib.columns = ["측정일시", "체중(kg)", "골격근(kg)", "체지방량(kg)", "체지방률(%)"]
+        st.dataframe(df_wib, use_container_width=True, hide_index=True)
+
+    if w_conds:
+        st.markdown("##### 🩺 주간 컨디션 & 부작용 기록")
+        df_wc = pd.DataFrame(w_conds)[["date", "gi_symptoms", "energy_level", "memo"]]
+        df_wc.columns = ["날짜", "증상", "컨디션(1~5)", "메모"]
+        st.dataframe(df_wc, use_container_width=True, hide_index=True)
+
+    # 6) 주간 AI 정밀 진단
     report_quota_key = f"ai_report_cnt_{date.today().strftime('%Y-%m-%d')}"
     st.session_state.setdefault(report_quota_key, 0)
     weekly_cache_key = f"weekly_report_{selected_week}"
@@ -992,12 +1106,13 @@ with tab_weekly:
                 payload = {
                     "week": selected_week,
                     "dose_mg": current_dose_mg,
+                    "doses": w_doses,
                     "avg_kcal": avg_kcal,
                     "avg_protein_g": avg_prot,
                     "target_protein_g": target_protein_g,
                     "avg_water_ml": avg_water,
-                    "inbody_logs": w_ibs[-5:],
-                    "condition_logs": w_conds[-7:],
+                    "inbody_logs": w_ibs,
+                    "condition_logs": w_conds,
                 }
                 rep_prompt = f"""
                 당신은 GLP-1 비만치료제(마운자로) 전문 의료·영양 데이터 분석가입니다.
@@ -1022,7 +1137,6 @@ with tab_weekly:
             st.write(f"{idx_p}. {act}")
         render_curation_card(rep.get("recommended_category", "WPI_PROTEIN"))
 
-
 # ------------------------------------------
 # TAB 3: 월간 전체 모니터링 & 진료 브리핑
 # ------------------------------------------
@@ -1032,6 +1146,7 @@ with tab_monthly:
             {date.today().strftime("%Y-%m")}
             | {str(r.get("timestamp", ""))[:7] for r in ib_records if len(str(r.get("timestamp", ""))) >= 7}
             | {str(r.get("timestamp", ""))[:7] for r in meal_records if len(str(r.get("timestamp", ""))) >= 7}
+            | {str(r.get("dose_datetime", ""))[:7] for r in dose_records if len(str(r.get("dose_datetime", ""))) >= 7}
         ),
         reverse=True,
     )
@@ -1039,7 +1154,37 @@ with tab_monthly:
 
     m_ibs = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
     m_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(selected_month)]
+    m_waters = [r for r in water_records if str(r.get("timestamp", "")).startswith(selected_month)]
     m_doses = [r for r in dose_records if str(r.get("dose_datetime", "")).startswith(selected_month)]
+    m_conds = [r for r in cond_records if str(r.get("date", "")).startswith(selected_month)]
+
+    # 월간 영양/수분 평균 지표
+    if m_meals:
+        df_mm = pd.DataFrame(m_meals)
+        df_mm["calories"] = pd.to_numeric(df_mm["calories"], errors="coerce").fillna(0)
+        df_mm["protein"] = pd.to_numeric(df_mm["protein"], errors="coerce").fillna(0)
+        df_mm["날짜"] = df_mm["timestamp"].astype(str).str[:10]
+        m_daily_meal = df_mm.groupby("날짜", as_index=False)[["calories", "protein"]].sum()
+        m_avg_kcal = int(m_daily_meal["calories"].mean())
+        m_avg_prot = round(m_daily_meal["protein"].mean(), 1)
+    else:
+        m_daily_meal = pd.DataFrame()
+        m_avg_kcal, m_avg_prot = 0, 0.0
+
+    if m_waters:
+        df_mw = pd.DataFrame(m_waters)
+        df_mw["amount_ml"] = pd.to_numeric(df_mw["amount_ml"], errors="coerce").fillna(0)
+        df_mw["날짜"] = df_mw["timestamp"].astype(str).str[:10]
+        m_daily_water = df_mw.groupby("날짜", as_index=False)["amount_ml"].sum()
+        m_avg_water = int(m_daily_water["amount_ml"].mean())
+    else:
+        m_avg_water = 0
+
+    mc1, mc2, mc3, mc4 = st.columns(4)
+    mc1.metric("월간 총 투약", f"{len(m_doses)} 회")
+    mc2.metric("월 일평균 열량", f"{m_avg_kcal:,} kcal")
+    mc3.metric("월 일평균 단백질", f"{m_avg_prot} g")
+    mc4.metric("월 일평균 수분", f"{m_avg_water:,} ml")
 
     if m_ibs:
         df_ib = pd.DataFrame(m_ibs)
@@ -1050,11 +1195,13 @@ with tab_monthly:
         first_w, last_w = df_ib["weight_kg"].iloc[0], df_ib["weight_kg"].iloc[-1]
         first_m, last_m = df_ib["muscle_kg"].iloc[0], df_ib["muscle_kg"].iloc[-1]
         first_f, last_f = df_ib["fat_kg"].iloc[0], df_ib["fat_kg"].iloc[-1]
+        first_fp, last_fp = df_ib["fat_pct"].iloc[0], df_ib["fat_pct"].iloc[-1]
 
-        ic1, ic2, ic3 = st.columns(3)
+        ic1, ic2, ic3, ic4 = st.columns(4)
         ic1.metric("체중 변화", f"{last_w:.1f} kg", f"{last_w - first_w:+.1f} kg", delta_color="inverse")
         ic2.metric("골격근량 변화", f"{last_m:.1f} kg", f"{last_m - first_m:+.1f} kg")
         ic3.metric("체지방량 변화", f"{last_f:.1f} kg", f"{last_f - first_f:+.1f} kg", delta_color="inverse")
+        ic4.metric("체지방률 변화", f"{last_fp:.1f} %", f"{last_fp - first_fp:+.1f} %", delta_color="inverse")
 
         st.markdown("##### 📈 월간 체중 · 골격근 · 체지방 추이")
         df_melt = df_ib.melt(
@@ -1077,8 +1224,33 @@ with tab_monthly:
             .properties(height=230)
         )
         st.altair_chart(ib_chart, use_container_width=True)
+
+        st.markdown("##### 📋 월간 인바디 전체 기록표")
+        df_ib_show = df_ib[["timestamp", "weight_kg", "muscle_kg", "fat_kg", "fat_pct"]]
+        df_ib_show.columns = ["측정일시", "체중(kg)", "골격근량(kg)", "체지방량(kg)", "체지방률(%)"]
+        st.dataframe(df_ib_show, use_container_width=True, hide_index=True)
     else:
         st.info(f"{selected_month}월에 등록된 인바디 기록이 없습니다. 오늘 탭에서 인바디 결과지를 업로드해 보세요.")
+
+    if not m_daily_meal.empty:
+        st.markdown("##### 📊 월간 일별 섭취 열량 & 단백질 추이")
+        m_line = (
+            alt.Chart(m_daily_meal)
+            .mark_area(line={"color": "#0D9488", "width": 2}, color="rgba(13, 148, 136, 0.2)")
+            .encode(
+                x=alt.X("날짜:N", title="날짜"),
+                y=alt.Y("calories:Q", title="일일 열량 (kcal)"),
+                tooltip=["날짜", "calories", "protein"],
+            )
+            .properties(height=180)
+        )
+        st.altair_chart(m_line, use_container_width=True)
+
+    if m_doses:
+        st.markdown("##### 💉 월간 투약 용량 및 주사 부위 이력")
+        df_md = pd.DataFrame(m_doses)[["dose_datetime", "dose_mg", "injection_site", "week_label"]]
+        df_md.columns = ["투약 일시", "용량(mg)", "주사 부위", "주차"]
+        st.dataframe(df_md, use_container_width=True, hide_index=True)
 
     monthly_cache_key = f"monthly_report_{selected_month}"
     if st.button(f"🧠 {selected_month}월 AI 종합 분석 및 병원 진료 브리핑 생성", key="btn_monthly_ai", type="primary", use_container_width=True):
@@ -1093,7 +1265,10 @@ with tab_monthly:
                     "current_dose_mg": current_dose_mg,
                     "dose_history": m_doses,
                     "inbody_history": m_ibs,
-                    "meal_count": len(m_meals),
+                    "avg_kcal": m_avg_kcal,
+                    "avg_protein_g": m_avg_prot,
+                    "avg_water_ml": m_avg_water,
+                    "condition_logs": m_conds,
                 }
                 m_prompt = f"""
                 당신은 비만대사 클리닉 진료 보조 AI입니다.
@@ -1117,7 +1292,7 @@ with tab_monthly:
         for idx_m, act in enumerate(m_rep["next_action_plan"], 1):
             st.write(f"{idx_m}. {act}")
         render_curation_card(m_rep.get("recommended_category", "WPI_PROTEIN"))
-
+        
 # ==========================================
 # 8. 하단 공통 의료 면책 및 제휴 안내 문구
 # ==========================================
