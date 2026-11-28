@@ -636,7 +636,6 @@ with st.sidebar:
                                 ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
                             col_dc = (h.index("dose_count") + 1) if "dose_count" in h else 9
                             ws_map["user_settings"].update_cell(r_idx, col_dc, str(edit_dose_count))
-                        break
                             break
                 clear_sheet_cache()
                 st.success("프로필 정보가 수정되었습니다!")
