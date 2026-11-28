@@ -1,8 +1,8 @@
-import pandas as pd
-import altair as alt
-import streamlit as st
+import os
+import json
 from datetime import datetime, date
 import pandas as pd
+import altair as alt
 import streamlit as st
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -30,12 +30,12 @@ if not api_key:
 
 client = genai.Client(api_key=api_key)
 
-# 3. Google Sheets 연결 및 4개 탭 자동 초기화 (meal_logs, inbody_logs, water_logs, user_settings)
+# 3. Google Sheets 연결 및 5개 탭 자동 초기화
 @st.cache_resource
 def get_gsheet_worksheets():
     try:
         if "gcp_service_account" not in st.secrets or "SHEET_ID" not in st.secrets:
-            return None, None, None, None, "Secrets에 gcp_service_account 또는 SHEET_ID가 등록되지 않았습니다."
+            return None, None, None, None, None, "Secrets에 gcp_service_account 또는 SHEET_ID가 등록되지 않았습니다."
         scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         creds = Credentials.from_service_account_info(dict(st.secrets["gcp_service_account"]), scopes=scopes)
         gc = gspread.authorize(creds)
@@ -57,7 +57,7 @@ def get_gsheet_worksheets():
         try:
             inbody_ws = sh.worksheet("inbody_logs")
         except gspread.WorksheetNotFound:
-            inbody_ws = sh.add_worksheet(title="inbody_logs", rows=1000, cols=10)
+            inbody_ws = sh.add_worksheet(title="inbody_logs", rows=1000, cols=11)
         if not inbody_ws.row_values(1):
             inbody_ws.append_row([
                 "timestamp", "user_id", "weight_kg", "skeletal_muscle_kg",
@@ -72,15 +72,15 @@ def get_gsheet_worksheets():
         if not water_ws.row_values(1):
             water_ws.append_row(["timestamp", "user_id", "amount_ml", "week_label"])
 
-        # user_settings 탭 (투약일·용량·유지주차 영구 저장용)
+        # user_settings 탭
         try:
             settings_ws = sh.worksheet("user_settings")
         except gspread.WorksheetNotFound:
             settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=6)
         if not settings_ws.row_values(1):
             settings_ws.append_row(["user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at"])
-        
-        # injection_logs 탭 (주사 시간·부위 로테이션 기록용)
+
+        # injection_logs 탭
         try:
             injection_ws = sh.worksheet("injection_logs")
         except gspread.WorksheetNotFound:
@@ -116,7 +116,7 @@ def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int):
     except Exception as e:
         st.error(f"투약 설정 저장 중 오류 발생: {e}")
 
-# 날짜 기준 주차 라벨 생성 함수 (예: "2026-11 4주차")
+# 날짜 기준 주차 라벨 생성 함수
 def get_week_label(dt_obj: date) -> str:
     week_num = (dt_obj.day - 1) // 7 + 1
     return f"{dt_obj.strftime('%Y-%m')} {week_num}주차"
@@ -151,15 +151,12 @@ class UnifiedAnalysisResult(BaseModel):
     carbs_g: float = Field(description="MEAL인 경우 추정 탄수화물 (g), INBODY면 0.0")
     fat_g: float = Field(description="MEAL인 경우 추정 지방 (g), INBODY면 0.0")
     gi_burden: str = Field(description="MEAL인 경우 위장 부담도: 낮음, 보통, 높음 중 택1, INBODY면 '낮음'")
-    
-    # 인바디 분석용 필드
     weight_kg: float = Field(description="INBODY인 경우 추출된 체중 (kg), MEAL이면 0.0")
     skeletal_muscle_kg: float = Field(description="INBODY인 경우 추출된 골격근량 (kg), MEAL이면 0.0")
     body_fat_kg: float = Field(description="INBODY인 경우 추출된 체지방량 (kg), MEAL이면 0.0")
     body_fat_pct: float = Field(description="INBODY인 경우 추출된 체지방률 (%), MEAL이면 0.0")
     bmi: float = Field(description="INBODY인 경우 추출된 BMI (체질량지수, kg/m2, 없으면 0.0), MEAL이면 0.0")
     bmr_kcal: int = Field(description="INBODY인 경우 추출된 기초대사량 (kcal, 없으면 0), MEAL이면 0")
-    
     coaching_feedback: str = Field(description="MEAL이면 주기·부작용 맞춤 식단 피드백, INBODY면 체중 대비 골격근량 유지 평가 및 단백질 목표 제안 (2~3문장)")
     curation_category: str = Field(description="가장 필요한 솔루션 카테고리 코드: WPI_PROTEIN, FIBER_MAGNESIUM, ELECTROLYTE, MEAL_KIT 중 택1")
     curation_reason: str = Field(description="해당 카테고리를 추천하는 영양학적 이유 (1문장)")
@@ -195,24 +192,17 @@ user_id = st.sidebar.text_input(
     "나만의 닉네임 코드 (필수 입력)",
     value="",
     placeholder="예: 다이어터01 (실명·전화번호 금지)"
-)
-if not user_id.strip():
+).strip()
+
+if not user_id:
     st.info("👈 좌측 상단 `>` 버튼을 눌러 **나만의 닉네임 코드**(예: `다이어터01`)를 먼저 입력해 주세요. 입력한 코드로 내 기록만 따로 저장됩니다.")
     st.stop()
 
 if sheet_error:
     st.sidebar.warning(f"DB 미연동 모드: {sheet_error}")
 
-# 기존 meal_records, ib_records, water_records 로드 아래에 추가
-inj_records = []
-if injection_ws is not None:
-    try:
-        inj_records = [r for r in injection_ws.get_all_records() if str(r.get("user_id")) == user_id]
-    except Exception:
-        pass
-
 # 전체 기록 로드 (사용자별 필터링)
-meal_records, ib_records, water_records = [], [], []
+meal_records, ib_records, water_records, inj_records = [], [], [], []
 if meal_ws is not None:
     try:
         meal_records = [r for r in meal_ws.get_all_records() if str(r.get("user_id")) == user_id]
@@ -228,8 +218,13 @@ if water_ws is not None:
         water_records = [r for r in water_ws.get_all_records() if str(r.get("user_id")) == user_id]
     except Exception:
         pass
+if injection_ws is not None:
+    try:
+        inj_records = [r for r in injection_ws.get_all_records() if str(r.get("user_id")) == user_id]
+    except Exception:
+        pass
 
-# 저장된 사용자 투약 설정 로드 (없으면 기본값 적용)
+# 저장된 사용자 투약 설정 로드
 saved_dose_mg = 5.0
 saved_dose_date = date.today()
 saved_weeks_used = 4
@@ -278,8 +273,10 @@ days_elapsed = max(0, (date.today() - last_dose_date).days)
 active_mg, phase_title, phase_guide = calculate_active_level(dose_mg, days_elapsed, weeks_used)
 current_week_label = get_week_label(date.today())
 
-# --- 메인 내비게이션 탭 (오늘 기록 / 주차별 리포트 / 월간 전체 모니터링) ---
-tab_today, tab_weekly, tab_monthly = st.tabs(["📸 오늘 기록 & 분석", "🗓️ 1주별 상세 기록", "📅 월간 전체 모니터링"])
+# --- 메인 내비게이션 3개 탭 ---
+tab_today, tab_weekly, tab_monthly = st.tabs([
+    "📸 오늘 기록 & 분석", "🗓️ 1주별 상세 기록", "📅 월간 전체 모니터링"
+])
 
 # ==========================================
 # TAB 1: 오늘 기록 & 분석
@@ -391,8 +388,9 @@ with tab_today:
                    - 사진 속 음식을 한국 표준 1인분 기준으로 분석한 뒤, 실제 섭취 비율({portion_multiplier}배)을 곱한 최종 칼로리·단백질·탄수화물·지방을 계산하세요.
                    - 현재 약물 주기와 부작용, 남은 탄·단·지 목표에 맞춘 식단 피드백과 보충제/식단 카테고리를 제안하세요.
                 2. image_type == 'INBODY' 인 경우:
-                   - 화면에 표시된 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%), 기초대사량(kcal) 숫자를 정확히 추출하세요.
-                   - 만약 인바디 앱 설정상 '체지방량(kg)'만 표시되어 있고 '체지방률(%)'이 안 보이면 `body_fat_pct`는 0.0으로 반환하고, 반대로 '체지방률(%)'만 표시되어 있고 '체지방량(kg)'이 안 보이면 `body_fat_kg`는 0.0으로 반환하세요.
+                   - 화면에 표시된 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%), BMI(kg/m2), 기초대사량(kcal) 숫자를 정확히 추출하세요.
+                   - 만약 인바디 앱 설정상 '체지방량(kg)'만 표시되고 '체지방률(%)'이 안 보이면 `body_fat_pct`는 0.0으로, 반대로 '체지방률(%)'만 보이고 '체지방량(kg)'이 안 보이면 `body_fat_kg`는 0.0으로 반환하세요.
+                   - BMI가 화면에 안 보이면 `bmi`는 0.0으로 반환하세요.
                    - 직전 골격근량({prev_muscle_info}) 및 현재 체중 대비 골격근량 유지 수준을 평가하고, 근손실 방어를 위한 단백질 섭취 전략을 코칭하세요.
                 """
                 
@@ -409,34 +407,31 @@ with tab_today:
                 except Exception as api_err:
                     st.error(f"Gemini API 호출 오류 상세: {api_err}")
                     st.stop()
-                    
-            result = json.loads(response.text)
-            img_type = result.get("image_type", "MEAL").upper()
-            
-            # 인바디 체지방량(kg) <-> 체지방률(%) 상호 자동 보정
-            if img_type == "INBODY":
-                w_kg = float(result.get("weight_kg", 0.0))
-                bf_kg = float(result.get("body_fat_kg", 0.0))
-                bf_pct = float(result.get("body_fat_pct", 0.0))
-                bmi_val = float(result.get("bmi", 0.0))
                 
-                if w_kg > 0:
-                    if bf_kg > 0 and bf_pct <= 0:
-                        result["body_fat_pct"] = round((bf_kg / w_kg) * 100, 1)
-                    elif bf_pct > 0 and bf_kg <= 0:
-                        result["body_fat_kg"] = round(w_kg * (bf_pct / 100), 1)
-                    if bmi_val <= 0 and height_cm > 0:
-                        result["bmi"] = round(w_kg / ((height_cm / 100) ** 2), 1)
-                
+                result = json.loads(response.text)
+                img_type = result.get("image_type", "MEAL").upper()
                 now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 
                 if img_type == "INBODY":
+                    w_kg = float(result.get("weight_kg", 0.0))
+                    bf_kg = float(result.get("body_fat_kg", 0.0))
+                    bf_pct = float(result.get("body_fat_pct", 0.0))
+                    bmi_val = float(result.get("bmi", 0.0))
+                    
+                    if w_kg > 0:
+                        if bf_kg > 0 and bf_pct <= 0:
+                            result["body_fat_pct"] = round((bf_kg / w_kg) * 100, 1)
+                        elif bf_pct > 0 and bf_kg <= 0:
+                            result["body_fat_kg"] = round(w_kg * (bf_pct / 100), 1)
+                        if bmi_val <= 0 and height_cm > 0:
+                            result["bmi"] = round(w_kg / ((height_cm / 100) ** 2), 1)
+                            
                     if inbody_ws is not None:
                         try:
                             inbody_ws.append_row([
                                 now_ts, user_id, result["weight_kg"], result["skeletal_muscle_kg"],
                                 result["body_fat_kg"], result["body_fat_pct"], result["bmr_kcal"],
-                                result["coaching_feedback"], current_week_label
+                                result["coaching_feedback"], current_week_label, result["bmi"]
                             ])
                         except Exception as e:
                             st.error(f"시트 저장 중 오류 발생: {e}")
@@ -457,7 +452,7 @@ with tab_today:
                 st.session_state["last_prev_muscle"] = prev_muscle
                 st.rerun()
 
-    # 분석 결과 카드 출력 (st.rerun 후에도 유지됨)
+    # 분석 결과 카드 출력
     if "last_analysis" in st.session_state:
         result = st.session_state["last_analysis"]
         saved_prev_muscle = st.session_state.get("last_prev_muscle")
@@ -466,12 +461,13 @@ with tab_today:
         st.divider()
         if img_type == "INBODY":
             st.success("📊 인바디(InBody) 결과 분석 및 상단 체중·목표 영양 자동 반영 완료!")
-            i1, i2, i3, i4 = st.columns(4)
+            i1, i2, i3, i4, i5 = st.columns(5)
             i1.metric("체중", f"{result['weight_kg']} kg")
             muscle_delta = f"{round(result['skeletal_muscle_kg'] - saved_prev_muscle, 1)} kg" if (saved_prev_muscle and result['skeletal_muscle_kg'] > 0) else None
             i2.metric("골격근량", f"{result['skeletal_muscle_kg']} kg", delta=muscle_delta)
             i3.metric("체지방량", f"{result['body_fat_kg']} kg")
             i4.metric("체지방률", f"{result['body_fat_pct']} %")
+            i5.metric("BMI", f"{result.get('bmi', 0)}")
             st.warning(f"**💪 체성분 & 근손실 방어 코칭:** {result['coaching_feedback']}")
         else:
             st.success("🍽️ 식단 분석 및 상단 탄·단·지 누적 섭취량 자동 반영 완료!")
@@ -508,7 +504,6 @@ with tab_weekly:
         "상완 우측 (팔뚝 뒤쪽)"
     ]
     
-    # 직전 주사 부위 확인 및 다음 로테이션 부위 추천
     default_site_idx = 0
     if inj_records:
         last_inj = inj_records[-1]
@@ -519,7 +514,6 @@ with tab_weekly:
             default_site_idx = (site_options.index(last_site) + 1) % len(site_options)
             st.caption(f"💡 부위 뭉침 방지를 위해 이번 주에는 **{site_options[default_site_idx]}** 투여를 권장합니다.")
 
-    # 접이식 또는 상단 입력 폼으로 주사 시간·부위 기록
     with st.expander("💉 이번 주 주사 시간 · 부위 기록하기", expanded=True):
         with st.form("weekly_injection_form"):
             ic1, ic2 = st.columns(2)
@@ -551,7 +545,6 @@ with tab_weekly:
                     except Exception as e:
                         st.error(f"투약 기록 저장 중 오류: {e}")
                 
-                # 메인 화면의 최근 주사일 및 유지 주차도 함께 자동 갱신
                 diff_days = (inj_date - saved_dose_date).days
                 new_weeks = (weeks_used + max(1, round(diff_days / 7))) if diff_days >= 5 else weeks_used
                 save_user_settings(settings_ws, user_id, inj_dose, inj_date, new_weeks)
@@ -561,7 +554,6 @@ with tab_weekly:
 
     st.divider()
 
-    # 주차 선택 필터
     all_weeks = set([current_week_label])
     for r in meal_records + ib_records + water_records + inj_records:
         wl = r.get("week_label")
@@ -592,7 +584,6 @@ with tab_weekly:
     w_inbody = [r for r in ib_records if match_week(r)]
     w_water = [r for r in water_records if match_week(r)]
 
-    # 해당 주차 영양·수분 요약 지표
     wk_pro = round(sum(float(r.get("protein_g", 0)) for r in w_meals), 1)
     wk_carb = round(sum(float(r.get("carbs_g", 0)) for r in w_meals), 1)
     wk_fat = round(sum(float(r.get("fat_g", 0)) for r in w_meals), 1)
@@ -604,7 +595,6 @@ with tab_weekly:
     wc3.metric("주간 누적 지방", f"{wk_fat} g")
     wc4.metric("주간 누적 수분", f"{wk_water_total} ml")
 
-    # 1) 해당 주차 주사 시간·부위 기록
     st.markdown("##### 💉 해당 주차 투약 시간 · 부위 기록")
     if w_inj:
         df_w_inj = pd.DataFrame(w_inj)[["injected_at", "dose_mg", "site", "memo"]]
@@ -613,16 +603,24 @@ with tab_weekly:
     else:
         st.caption("선택한 주차에 기록된 주사 시간·부위 데이터가 없습니다.")
 
-    # 2) 해당 주차 인바디 기록
     st.markdown("##### 📊 해당 주차 인바디 기록")
     if w_inbody:
-        df_w_ib = pd.DataFrame(w_inbody)[["timestamp", "weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct"]]
-        df_w_ib.columns = ["측정일시", "체중(kg)", "골격근량(kg)", "체지방량(kg)", "체지방률(%)"]
-        st.dataframe(df_w_ib, use_container_width=True, hide_index=True)
+        df_w_ib = pd.DataFrame(w_inbody)
+        for col in ["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct", "bmi"]:
+            if col not in df_w_ib.columns:
+                df_w_ib[col] = 0.0
+            df_w_ib[col] = pd.to_numeric(df_w_ib[col], errors="coerce").fillna(0.0)
+        mask_p = (df_w_ib["weight_kg"] > 0) & (df_w_ib["body_fat_kg"] > 0) & (df_w_ib["body_fat_pct"] <= 0)
+        df_w_ib.loc[mask_p, "body_fat_pct"] = (df_w_ib.loc[mask_p, "body_fat_kg"] / df_w_ib.loc[mask_p, "weight_kg"] * 100).round(1)
+        mask_b = (df_w_ib["weight_kg"] > 0) & (df_w_ib["bmi"] <= 0) & (height_cm > 0)
+        df_w_ib.loc[mask_b, "bmi"] = (df_w_ib.loc[mask_b, "weight_kg"] / ((height_cm / 100) ** 2)).round(1)
+        
+        df_w_ib_show = df_w_ib[["timestamp", "weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct", "bmi"]]
+        df_w_ib_show.columns = ["측정일시", "체중(kg)", "골격근량(kg)", "체지방량(kg)", "체지방률(%)", "BMI"]
+        st.dataframe(df_w_ib_show, use_container_width=True, hide_index=True)
     else:
         st.caption("선택한 주차에 기록된 인바디 데이터가 없습니다.")
 
-    # 3) 해당 주차 식단 로그
     st.markdown("##### 🍽️ 해당 주차 식단 로그")
     if w_meals:
         df_w_meal = pd.DataFrame(w_meals)[["timestamp", "foods", "calories", "protein_g", "carbs_g", "fat_g", "gi_burden"]]
@@ -650,16 +648,17 @@ with tab_monthly:
     m_inbody = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
     m_water = [r for r in water_records if str(r.get("timestamp", "")).startswith(selected_month)]
 
-# 1) 월간 체중 · 골격근량 · 체지방량 & 체지방률 · BMI 변화 추이
+    # 1) 월간 체중 · 골격근량 · 체지방량 & 체지방률 · BMI 변화 추이
     st.markdown("#### 📉 월간 체중 · 골격근량 · 체지방 변화 추이")
     if m_inbody:
         df_ib = pd.DataFrame(m_inbody)
         df_ib["날짜"] = df_ib["timestamp"].str[:10]
         
         for col in ["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct", "bmi"]:
-            df_ib[col] = pd.to_numeric(df_ib.get(col, 0), errors="coerce").fillna(0.0)
+            if col not in df_ib.columns:
+                df_ib[col] = 0.0
+            df_ib[col] = pd.to_numeric(df_ib[col], errors="coerce").fillna(0.0)
             
-        # 누락된 체지방률 및 BMI 자동 소급 계산
         mask_pct = (df_ib["weight_kg"] > 0) & (df_ib["body_fat_kg"] > 0) & (df_ib["body_fat_pct"] <= 0)
         df_ib.loc[mask_pct, "body_fat_pct"] = (df_ib.loc[mask_pct, "body_fat_kg"] / df_ib.loc[mask_pct, "weight_kg"] * 100).round(1)
         
@@ -679,7 +678,7 @@ with tab_monthly:
         mc3.metric("체지방률 변화", f"{last_pct} %", delta=f"{round(last_pct - first_pct, 1)} %", delta_color="inverse")
         mc4.metric("BMI 변화", f"{last_bmi}", delta=f"{round(last_bmi - first_bmi, 1)}", delta_color="inverse")
         
-        # 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정 (Altair)
+        # 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정
         order_kg = ["체중(kg)", "골격근량(kg)", "체지방량(kg)"]
         df_kg_melt = df_ib_grouped.rename(columns={
             "weight_kg": "체중(kg)",
@@ -712,6 +711,8 @@ with tab_monthly:
         st.altair_chart(chart_idx, use_container_width=True)
     else:
         st.info(f"{selected_month}월에 기록된 인바디 데이터가 아직 없습니다.")
+
+    st.divider()
 
     # 2) 월간 일별 탄·단·지 섭취 추이
     st.markdown("#### 🥗 월간 일별 탄·단·지 섭취량 추이")
@@ -748,6 +749,7 @@ with tab_monthly:
     else:
         st.info(f"{selected_month}월에 기록된 수분 섭취 데이터가 아직 없습니다.")
 
+# 하단 의료 면책 및 저작권 고지
 st.divider()
 st.caption(
     "⚠️ **면책 및 개인정보 안내:** 본 서비스(케어자로)는 식단, 수분, 체성분 및 투약 일정을 돕는 자가 관리 보조 도구이며, "
