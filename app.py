@@ -195,18 +195,62 @@ CURATION_CATALOG = {
 st.title("💉 케어자로")
 st.caption("식단·인바디·수분까지 한 번에 관리하는 GLP-1 맞춤 코치")
 
+st.sidebar.markdown("### 🔐 사용자 인증")
 user_id = st.sidebar.text_input(
-    "나만의 닉네임 코드 (필수 입력)",
+    "나만의 닉네임 코드",
     value="",
-    placeholder="예: 다이어터01 (실명·전화번호 금지)"
+    placeholder="예: 다이어터01 (실명 금지)"
 ).strip()
 
-if not user_id:
-    st.info("👈 좌측 상단 `>` 버튼을 눌러 **나만의 닉네임 코드**(예: `다이어터01`)를 먼저 입력해 주세요. 입력한 코드로 내 기록만 따로 저장됩니다.")
+user_pw = st.sidebar.text_input(
+    "비밀번호 (4자리 이상 권장)",
+    type="password",
+    value="",
+    placeholder="타인 열람 방지용 비밀번호"
+).strip()
+
+if not user_id or not user_pw:
+    st.info(
+        "👈 좌측 상단 `>` 메뉴를 열어 **나만의 닉네임 코드**와 **비밀번호**를 입력해 주세요.\n\n"
+        "- **처음 사용하시는 분:** 원하는 닉네임과 비밀번호를 입력하면 즉시 전용 계정이 생성됩니다.\n"
+        "- **기존 사용자:** 등록한 닉네임과 비밀번호를 입력하면 내 기록을 불러옵니다."
+    )
     st.stop()
 
 if sheet_error:
     st.sidebar.warning(f"DB 미연동 모드: {sheet_error}")
+
+# 비밀번호 검증 및 신규/기존 계정 처리
+saved_dose_mg = 5.0
+saved_dose_date = date.today()
+saved_weeks_used = 4
+current_pw_hash = hash_pw(user_pw)
+
+if settings_ws is not None:
+    try:
+        s_records = settings_ws.get_all_records()
+        user_s = [r for r in s_records if str(r.get("user_id")) == user_id]
+        if user_s:
+            stored_hash = str(user_s[-1].get("password_hash", "")).strip()
+            saved_dose_mg = float(user_s[-1].get("dose_mg", 5.0))
+            saved_weeks_used = int(user_s[-1].get("weeks_used", 4))
+            d_str = str(user_s[-1].get("last_dose_date", ""))
+            if len(d_str) >= 10:
+                saved_dose_date = datetime.strptime(d_str[:10], "%Y-%m-%d").date()
+                
+            if not stored_hash:
+                # 기존에 비밀번호 없이 등록된 계정(예: SGH_01) 최초 비밀번호 설정
+                save_user_settings(settings_ws, user_id, saved_dose_mg, saved_dose_date, saved_weeks_used, current_pw_hash)
+                st.sidebar.success("✅ 기존 계정에 비밀번호가 안전하게 등록되었습니다.")
+            elif stored_hash != current_pw_hash:
+                st.error("🚫 이미 사용 중인 닉네임이거나 비밀번호가 일치하지 않습니다. 다른 닉네임을 사용하거나 비밀번호를 확인해 주세요.")
+                st.stop()
+        else:
+            # 완전히 새로운 닉네임 -> 최초 접속 시 자동 등록
+            save_user_settings(settings_ws, user_id, saved_dose_mg, saved_dose_date, saved_weeks_used, current_pw_hash)
+            st.sidebar.success("🎉 신규 닉네임과 비밀번호가 등록되었습니다!")
+    except Exception as e:
+        st.sidebar.warning(f"인증 확인 지연: {e}")
 
 # 전체 기록 로드 (사용자별 필터링)
 meal_records, ib_records, water_records, inj_records = [], [], [], []
