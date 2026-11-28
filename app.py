@@ -149,6 +149,32 @@ def calculate_active_level(dose_mg: float, days_elapsed: float, weeks_on_dose: i
         
     return round(total_remaining, 2), phase, guide
 
+# AI 주간/월간 정밀 진단 리포트 생성 함수
+def generate_period_ai_report(period_title: str, summary_payload: dict) -> str:
+    prompt = f"""
+    당신은 GLP-1 비만치료제(마운자로) 투약자의 근손실과 위장관 부작용을 예방하는 전문 데이터 영양·체성분 코치입니다.
+    의학적 처방이나 임의 용량 변경 지시는 절대 하지 마세요.
+
+    아래 제공된 사용자의 [{period_title}] 누적 데이터를 분석하여 한국어로 명확하고 실용적인 코칭 리포트를 작성하세요.
+
+    [사용자 누적 데이터 요약]
+    {json.dumps(summary_payload, ensure_ascii=False, indent=2)}
+
+    [리포트 출력 형식 (마크다운)]
+    1. **📊 {period_title} 핵심 요약:** 체중·골격근량·체지방 변화와 영양(단백질·수분) 달성률을 2~3문장으로 객관적 평가
+    2. **🔍 부작용 및 근손실 패턴 진단:** 투약 용량·주사 부위·식단(고지방/저단백 여부)·수분 섭취량 간의 상관관계 분석 (데이터가 부족하면 현재 기록 기준 주의점 안내)
+    3. **🎯 다음 주/다음 달 실천 액션 플랜 (3가지):** 구체적인 수치(단백질 g, 수분 ml, 부위 로테이션 등)를 포함한 실행 지침
+    """
+    try:
+        res = client.models.generate_content(
+            model="gemini-3.8-flash",
+            contents=[prompt],
+            config=types.GenerateContentConfig(temperature=0.3),
+        )
+        return res.text
+    except Exception as e:
+        return f"⚠️ AI 리포트 생성 중 오류가 발생했습니다: {e}"
+
 # 5. 통합 AI 응답 스키마
 class UnifiedAnalysisResult(BaseModel):
     image_type: str = Field(description="이미지 유형 판별: 음식/음료/영양제 사진이면 'MEAL', 인바디 앱 캡처나 체성분 결과지 사진이면 'INBODY' 반환")
@@ -646,6 +672,39 @@ with tab_weekly:
     wc3.metric("주간 누적 지방", f"{wk_fat} g")
     wc4.metric("주간 누적 수분", f"{wk_water_total} ml")
 
+    # 주간 AI 정밀 진단 리포트
+    if st.button(f"🧠 {selected_week} AI 주간 정밀 진단 받기", key="btn_weekly_ai", use_container_width=True):
+        with st.spinner(f"{selected_week} 데이터를 분석하여 맞춤 코칭 리포트를 생성 중입니다..."):
+            weekly_payload = {
+                "주차": selected_week,
+                "일일_목표_단백질_g": target_protein,
+                "일일_권장_수분_ml": target_water,
+                "주간_누적_영양": {
+                    "단백질_g": wk_pro,
+                    "탄수화물_g": wk_carb,
+                    "지방_g": wk_fat,
+                    "수분_ml": wk_water_total,
+                    "식단_기록_건수": len(w_meals)
+                },
+                "투약_기록": [
+                    {"일시": r.get("injected_at"), "용량_mg": r.get("dose_mg"), "부위": r.get("site"), "메모": r.get("memo")}
+                    for r in w_inj
+                ],
+                "인바디_기록": [
+                    {"일시": r.get("timestamp"), "체중_kg": r.get("weight_kg"), "골격근_kg": r.get("skeletal_muscle_kg"), "체지방률_pct": r.get("body_fat_pct")}
+                    for r in w_inbody
+                ],
+                "식단_및_부작용_상세": [
+                    {"일시": r.get("timestamp"), "투약경과일": r.get("days_elapsed"), "부작용": r.get("symptoms"), "음식": r.get("foods"), "칼로리": r.get("calories"), "단백질_g": r.get("protein_g"), "지방_g": r.get("fat_g"), "위장부담": r.get("gi_burden")}
+                    for r in w_meals
+                ]
+            }
+            st.session_state[f"weekly_report_{selected_week}"] = generate_period_ai_report(selected_week, weekly_payload)
+
+    if f"weekly_report_{selected_week}" in st.session_state:
+        with st.container(border=True):
+            st.markdown(st.session_state[f"weekly_report_{selected_week}"])
+
     st.markdown("##### 💉 해당 주차 투약 시간 · 부위 기록")
     if w_inj:
         df_w_inj = pd.DataFrame(w_inj)[["injected_at", "dose_mg", "site", "memo"]]
@@ -694,6 +753,36 @@ with tab_monthly:
             
     sorted_months = sorted(list(all_months), reverse=True)
     selected_month = st.selectbox("모니터링할 월을 선택하세요", sorted_months, index=0)
+
+    # 월간 AI 종합 브리핑 리포트
+    if st.button(f"🧠 {selected_month}월 AI 종합 분석 및 진료 브리핑 생성", key="btn_monthly_ai", use_container_width=True):
+        with st.spinner(f"{selected_month}월 전체 기록을 종합 분석 중입니다..."):
+            monthly_payload = {
+                "대상월": selected_month,
+                "일일_목표_단백질_g": target_protein,
+                "일일_권장_수분_ml": target_water,
+                "월간_인바디_추이": [
+                    {"일시": r.get("timestamp"), "체중_kg": r.get("weight_kg"), "골격근_kg": r.get("skeletal_muscle_kg"), "체지방량_kg": r.get("body_fat_kg"), "체지방률_pct": r.get("body_fat_pct"), "BMI": r.get("bmi")}
+                    for r in m_inbody
+                ],
+                "월간_식단_요약": {
+                    "총_기록_끼니수": len(m_meals),
+                    "누적_단백질_g": round(sum(float(r.get("protein_g", 0)) for r in m_meals), 1),
+                    "누적_탄수화물_g": round(sum(float(r.get("carbs_g", 0)) for r in m_meals), 1),
+                    "누적_지방_g": round(sum(float(r.get("fat_g", 0)) for r in m_meals), 1),
+                    "고부담_식사_횟수": sum(1 for r in m_meals if r.get("gi_burden") == "높음"),
+                    "주요_호소_부작용": list(set(str(r.get("symptoms", "")) for r in m_meals if r.get("symptoms")))
+                },
+                "월간_수분_요약": {
+                    "총_섭취량_ml": sum(int(r.get("amount_ml", 0)) for r in m_water),
+                    "기록_횟수": len(m_water)
+                }
+            }
+            st.session_state[f"monthly_report_{selected_month}"] = generate_period_ai_report(f"{selected_month}월", monthly_payload)
+
+    if f"monthly_report_{selected_month}" in st.session_state:
+        with st.container(border=True):
+            st.markdown(st.session_state[f"monthly_report_{selected_month}"])
 
     m_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(selected_month)]
     m_inbody = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
