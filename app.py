@@ -305,7 +305,7 @@ def clear_sheet_cache():
 
 
 def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
-    models_to_try = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash"]
+    models_to_try = ["gemini-3.8-flash"]
     last_err = None
     for idx, model_name in enumerate(models_to_try):
         try:
@@ -323,8 +323,8 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
         except Exception as e:
             last_err = e
             err_msg = str(e)
-            if "503" in err_msg or "UNAVAILABLE" in err_msg or "429" in err_msg:
-                time.sleep(1.5 * (idx + 1))
+            if "503" in err_msg or "UNAVAILABLE" in err_msg or "429" in err_msg or "404" in err_msg:
+                time.sleep(0.5 * (idx + 1))
                 continue
             raise e
     raise last_err
