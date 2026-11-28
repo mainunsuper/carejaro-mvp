@@ -215,20 +215,24 @@ def find_secret_recursive(obj, keyword: str):
                 return found
     return None
 
-
 def get_worksheets():
     gc = get_gspread_client()
     sheet_url = find_secret_recursive(st.secrets, "docs.google.com/spreadsheets")
     if sheet_url:
         sh = gc.open_by_url(sheet_url)
     else:
-        sheet_name = (
-            st.secrets.get("GSHEET_NAME")
-            or st.secrets.get("SHEET_NAME")
-            or st.secrets.get("SPREADSHEET_NAME")
-            or "carejaro_db"
-        )
-        sh = gc.open(sheet_name)
+        candidate = None
+        for k, v in st.secrets.items():
+            if isinstance(v, str) and not v.startswith("AIza") and not v.strip().startswith("{"):
+                candidate = v.strip()
+                break
+        if candidate:
+            sh = gc.open_by_key(candidate) if len(candidate) >= 35 and " " not in candidate else gc.open(candidate)
+        else:
+            files = gc.list_spreadsheet_files()
+            if not files:
+                raise RuntimeError("Secrets에 구글 시트 URL(SPREADSHEET_URL)을 등록해 주세요.")
+            sh = gc.open_by_key(files[0]["id"])
 
     required_tabs = {
         "user_settings": ["user_id", "password_hash", "dose_mg", "last_dose_date", "injection_site", "height_cm", "focus_goals", "updated_at"],
@@ -239,17 +243,16 @@ def get_worksheets():
         "condition_logs": ["timestamp", "user_id", "date", "gi_symptoms", "energy_level", "memo", "week_label"],
     }
 
-    existing_titles = {ws.title: ws for ws in sh.worksheets()}
     result_ws = {}
     for title, headers in required_tabs.items():
-        if title in existing_titles:
-            ws = existing_titles[title]
-            first_row = ws.row_values(1)
-            if not first_row:
+        try:
+            ws = sh.worksheet(title)
+        except gspread.exceptions.WorksheetNotFound:
+            try:
+                ws = sh.add_worksheet(title=title, rows=1000, cols=len(headers))
                 ws.append_row(headers)
-        else:
-            ws = sh.add_worksheet(title=title, rows=1000, cols=len(headers))
-            ws.append_row(headers)
+            except gspread.exceptions.APIError:
+                ws = sh.worksheet(title)
         result_ws[title] = ws
     return result_ws
 
