@@ -90,12 +90,22 @@ def get_gsheet_worksheets():
             injection_ws.append_row([
                 "timestamp", "user_id", "injected_at", "dose_mg", "site", "memo", "week_label"
             ])
+        
+        # condition_logs 탭 (일별 컨디션·부작용 자동 덮어쓰기 저장용)
+        try:
+            condition_ws = sh.worksheet("condition_logs")
+        except gspread.WorksheetNotFound:
+            condition_ws = sh.add_worksheet(title="condition_logs", rows=1000, cols=7)
+        if not condition_ws.row_values(1):
+            condition_ws.append_row([
+                "date", "timestamp", "user_id", "dose_mg", "days_elapsed", "symptoms", "week_label"
+            ])
             
-        return meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, None
+        return meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, condition_ws, None
     except Exception as e:
-        return None, None, None, None, None, str(e)
+        return None, None, None, None, None, None, str(e)
 
-meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, sheet_error = get_gsheet_worksheets()
+meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, condition_ws, sheet_error = get_gsheet_worksheets()
 
 # 사용자 투약 설정 저장/업데이트 함수
 def hash_pw(pw: str) -> str:
@@ -122,6 +132,30 @@ def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_
             ws.append_row([uid, d_mg, date_str, w_used, now_str, final_hash])
     except Exception as e:
         st.error(f"투약 설정 저장 중 오류 발생: {e}")
+
+# 일별 컨디션·부작용 자동 덮어쓰기 저장 함수 (중복 방지)
+def upsert_daily_condition(ws, uid: str, d_mg: float, d_elapsed: int, sym_list: list[str], w_label: str):
+    if ws is None:
+        return
+    try:
+        today_d = date.today().strftime("%Y-%m-%d")
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        sym_str = ", ".join(sym_list) if sym_list else "없음 (컨디션 양호)"
+        
+        records = ws.get_all_records()
+        row_idx = None
+        for idx, r in enumerate(records, start=2):
+            if str(r.get("user_id")) == uid and str(r.get("date")) == today_d:
+                row_idx = idx
+                break
+                
+        row_data = [today_d, now_str, uid, d_mg, d_elapsed, sym_str, w_label]
+        if row_idx:
+            ws.update(f"A{row_idx}:G{row_idx}", [row_data])
+        else:
+            ws.append_row(row_data)
+    except Exception:
+        pass
 
 # 날짜 기준 주차 라벨 생성 함수
 def get_week_label(dt_obj: date) -> str:
@@ -426,16 +460,31 @@ with tab_today:
         ["없음 (컨디션 양호)", "울렁거림/메스꺼움", "속쓰림/위산 역류", "변비/복부 팽만", "피로감/어지럼증", "식욕 폭발(가짜 배고픔)"],
         default=["없음 (컨디션 양호)"]
     )
-    if st.button("📝 식사 없이 컨디션·부작용만 단독 기록하기", use_container_width=True):
-        if meal_ws is not None:
-            meal_ws.append_row([
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                user_id, current_weight, dose_mg, days_elapsed,
-                active_mg, ", ".join(symptoms), "컨디션 단독 기록",
-                0, 0.0, 0.0, 0.0, "낮음", "ELECTROLYTE", current_week_label
-            ])
-            st.toast("✅ 오늘 컨디션·부작용 기록이 저장되었습니다!")
-            st.rerun()
+    
+    # 오늘 저장된 컨디션 불러오기 (새로고침해도 선택 상태 유지)
+    cond_records = []
+    if condition_ws is not None:
+        try:
+            cond_records = [r for r in condition_ws.get_all_records() if str(r.get("user_id")) == user_id]
+        except Exception:
+            pass
+            
+    today_cond = [r for r in cond_records if str(r.get("date")) == today_str]
+    default_syms = [x.strip() for x in str(today_cond[-1].get("symptoms", "")).split(",") if x.strip()] if today_cond else ["없음 (컨디션 양호)"]
+
+    def on_symptom_change():
+        selected_syms = st.session_state.get("today_symptoms_select", ["없음 (컨디션 양호)"])
+        upsert_daily_condition(condition_ws, user_id, dose_mg, days_elapsed, selected_syms, current_week_label)
+        st.toast("🩺 오늘 컨디션이 자동 저장되었습니다.")
+
+    st.subheader("🩺 오늘의 컨디션 & 부작용 체크 (선택 시 자동 저장)")
+    symptoms = st.multiselect(
+        "해당하는 증상을 선택하세요",
+        ["없음 (컨디션 양호)", "울렁거림/메스꺼움", "속쓰림/위산 역류", "변비/복부 팽만", "피로감/어지럼증", "식욕 폭발(가짜 배고픔)"],
+        default=default_syms,
+        key="today_symptoms_select",
+        on_change=on_symptom_change
+    )
 
     st.divider()
 
