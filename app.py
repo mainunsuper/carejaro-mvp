@@ -111,7 +111,18 @@ meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, condition_ws, sheet_err
 
 def hash_pw(pw: str) -> str:
     return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
-def safe_get_records(ws) -> list[dict]:
+    
+@st.cache_data(ttl=15, show_spinner=False)
+def load_sheet_records_cached(sheet_title: str) -> list[dict]:
+    ws_map = {
+        "meal_logs": meal_ws,
+        "inbody_logs": inbody_ws,
+        "water_logs": water_ws,
+        "user_settings": settings_ws,
+        "injection_logs": injection_ws,
+        "condition_logs": condition_ws,
+    }
+    ws = ws_map.get(sheet_title)
     if ws is None:
         return []
     try:
@@ -129,6 +140,14 @@ def safe_get_records(ws) -> list[dict]:
         return result
     except Exception:
         return []
+
+def safe_get_records(ws) -> list[dict]:
+    if ws is None:
+        return []
+    return load_sheet_records_cached(ws.title)
+
+def clear_sheet_cache():
+    load_sheet_records_cached.clear()
 
 def delete_user_account(ws_list: list, uid: str):
     for ws in ws_list:
@@ -180,6 +199,7 @@ def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_
             ws.update(f"A{row_idx}:H{row_idx}", [[uid, d_mg, date_str, w_used, now_str, final_hash, final_height, final_interests]])
         else:
             ws.append_row([uid, d_mg, date_str, w_used, now_str, final_hash, final_height, final_interests])
+            clear_sheet_cache()
     except Exception as e:
         st.error(f"사용자 설정 저장 중 오류 발생: {e}")
 
@@ -204,6 +224,7 @@ def upsert_daily_condition(ws, uid: str, d_mg: float, d_elapsed: int, sym_list: 
             ws.update(f"A{row_idx}:G{row_idx}", [row_data])
         else:
             ws.append_row(row_data)
+            clear_sheet_cache()
     except Exception:
         pass
 
@@ -328,6 +349,7 @@ if not st.session_state["auth_user"]:
     
     with auth_tab_login:
         with st.form("login_form"):
+            st.caption("💡 브라우저의 **비밀번호 저장(자동 완성)**을 켜두시면 다음부터 1초 만에 접속됩니다. 닉네임·비밀번호 분실 시 카페 쪽지(관리자)로 문의해 주세요.")
             in_id = st.text_input("닉네임 코드", placeholder="가입 시 등록한 닉네임").strip()
             in_pw = st.text_input("비밀번호", type="password", placeholder="비밀번호 입력").strip()
             btn_login = st.form_submit_button("로그인하기", type="primary", use_container_width=True)
@@ -413,27 +435,27 @@ st.sidebar.success(f"👤 **{user_id}** 님 접속 중")
 meal_records, ib_records, water_records, inj_records, cond_records = [], [], [], [], []
 if meal_ws is not None:
     try:
-        meal_records = [r for r in meal_ws.get_all_records() if str(r.get("user_id")) == user_id]
+        meal_records = [r for r in safe_get_records(meal_ws) if str(r.get("user_id")) == user_id]
     except Exception:
         pass
 if inbody_ws is not None:
     try:
-        ib_records = [r for r in inbody_ws.get_all_records() if str(r.get("user_id")) == user_id and float(r.get("weight_kg", 0)) > 0]
+        ib_records = [r for r in safe_get_records(inbody_ws) if str(r.get("user_id")) == user_id and float(r.get("weight_kg", 0) or 0) > 0]
     except Exception:
         pass
 if water_ws is not None:
     try:
-        water_records = [r for r in water_ws.get_all_records() if str(r.get("user_id")) == user_id]
+        water_records = [r for r in safe_get_records(water_ws) if str(r.get("user_id")) == user_id]
     except Exception:
         pass
 if injection_ws is not None:
     try:
-        inj_records = [r for r in injection_ws.get_all_records() if str(r.get("user_id")) == user_id]
+        inj_records = [r for r in safe_get_records(injection_ws) if str(r.get("user_id")) == user_id]
     except Exception:
         pass
 if condition_ws is not None:
     try:
-        cond_records = [r for r in condition_ws.get_all_records() if str(r.get("user_id")) == user_id]
+        cond_records = [r for r in safe_get_records(condition_ws) if str(r.get("user_id")) == user_id]
     except Exception:
         pass
 
@@ -511,6 +533,7 @@ with st.sidebar.expander("🚨 회원 탈퇴 (데이터 영구 삭제)", expande
                         [settings_ws, meal_ws, inbody_ws, water_ws, injection_ws, condition_ws],
                         user_id
                     )
+                    clear_sheet_cache()
                     # 세션 상태 초기화 후 로그인 화면으로 복귀
                     for k in list(st.session_state.keys()):
                         del st.session_state[k]
@@ -629,6 +652,7 @@ with tab_today:
                 
             today_inj_memo = st.text_input("메모 (선택)", placeholder="예: 5mg 첫 증량 투약, 아침 공복")
             btn_inj_submit = st.form_submit_button("✅ 주사 맞음 저장 (주기·잔존량 전체 활성화)", type="primary", use_container_width=True)
+            clear_sheet_cache()
             
             if btn_inj_submit:
                 injected_at_str = f"{today_inj_date.strftime('%Y-%m-%d')} {today_inj_time.strftime('%H:%M')}"
@@ -695,11 +719,13 @@ with tab_today:
         if st.button("🥤 +250ml (1컵)", use_container_width=True):
             if water_ws is not None:
                 water_ws.append_row([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id, 250, current_week_label])
+                clear_sheet_cache()
                 st.rerun()
     with w_col3:
         if st.button("🧴 +500ml (1병)", use_container_width=True):
             if water_ws is not None:
                 water_ws.append_row([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id, 500, current_week_label])
+                clear_sheet_cache()
                 st.rerun()
 
     st.divider()
@@ -727,6 +753,56 @@ with tab_today:
     # 4) 식단 / 인바디 통합 사진 업로드
     st.subheader("📸 식단 또는 인바디 캡처 한 컷 올리기")
     uploaded_file = st.file_uploader("음식 사진이나 인바디 앱 결과 캡처 화면을 선택하세요 (AI가 자동 구분)", type=["jpg", "jpeg", "png"])
+    st.markdown("##### ✍️ 사진이 없을 땐 텍스트 한 줄로 바로 기록")
+    with st.form("text_meal_form", clear_on_submit=True):
+        tc1, tc2 = st.columns([3, 1])
+        with tc1:
+            meal_text_input = st.text_input(
+                "먹은 음식과 양을 간단히 적어주세요",
+                placeholder="예: 편의점 닭가슴살 1팩, 고단백 두유 190ml"
+            )
+        with tc2:
+            btn_text_meal = st.form_submit_button("텍스트 분석·저장", use_container_width=True)
+            
+        if btn_text_meal and meal_text_input.strip():
+            with st.spinner("입력한 식단의 영양소와 주기 맞춤 피드백을 분석 중입니다..."):
+                text_prompt = f"""
+                당신은 GLP-1 비만치료제(마운자로) 투약자의 근손실과 위장관 부작용을 예방하는 전문 영양 코치입니다.
+                사용자가 텍스트로 입력한 식단: "{meal_text_input.strip()}"
+                
+                [사용자 현재 상태]
+                - 현재 체중: {current_weight}kg, 일일 목표: 단백질 {target_protein}g / 탄수화물 {target_carbs}g / 지방 상한 {target_fat}g
+                - 투약 용량: {dose_mg}mg (투약 후 {days_elapsed}일 경과, 추정 잔존량 {active_mg}mg), 현재 단계: {phase_title}
+                - 오늘 호소하는 증상: {', '.join(symptoms)}
+                - 주요 관심사: {saved_interests}
+                
+                `image_type`은 반드시 'MEAL'로 설정하고, 한국 표준 영양성분 기준으로 칼로리·단백질·탄수화물·지방·위장 부담도·맞춤 코칭 피드백을 반환하세요.
+                """
+                try:
+                    t_res = client.models.generate_content(
+                        model="gemini-3.8-flash",
+                        contents=[text_prompt],
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            response_schema=UnifiedAnalysisResult,
+                            temperature=0.2,
+                        ),
+                    )
+                    t_result = json.loads(t_res.text)
+                    now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    if meal_ws is not None:
+                        meal_ws.append_row([
+                            now_ts, user_id, current_weight, dose_mg, days_elapsed,
+                            active_mg, ", ".join(symptoms), ", ".join(t_result["foods_detected"]),
+                            t_result["calories"], t_result["protein_g"], t_result["carbs_g"],
+                            t_result["fat_g"], t_result["gi_burden"], t_result["curation_category"],
+                            current_week_label
+                        ])
+                        clear_sheet_cache()
+                    st.session_state["last_analysis"] = t_result
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"텍스트 식단 분석 중 오류 발생: {e}")
 
     portion_multiplier = st.radio(
         "섭취량 보정 (식단 사진일 때만 적용됩니다)",
@@ -735,6 +811,7 @@ with tab_today:
         index=2,
         horizontal=True
     )
+    clear_sheet_cache()
 
     if uploaded_file is not None:
         image = Image.open(uploaded_file)
@@ -861,6 +938,63 @@ with tab_today:
             st.caption(item['desc'])
             st.link_button("👉 최저가·성분 확인하기 (제휴 링크)", item['link'])
             st.caption("※ 이 추천은 제휴 마케팅 활동의 일환으로, 구매 시 일정액의 수수료를 제공받을 수 있습니다.")
+
+    st.divider()
+    with st.expander("🗑️ 오입력 되돌리기 (내 최근 기록 1건 취소)", expanded=False):
+        st.caption("실수로 중복 저장했거나 잘못 입력한 가장 최근 항목 1건을 즉시 삭제합니다.")
+        
+        def delete_last_user_row(ws, target_uid: str) -> bool:
+            if ws is None:
+                return False
+            try:
+                rows = ws.get_all_values()
+                if len(rows) < 2:
+                    return False
+                headers = [h.strip() for h in rows[0]]
+                if "user_id" not in headers:
+                    return False
+                uid_col = headers.index("user_id")
+                for idx in range(len(rows), 1, -1):
+                    r = rows[idx - 1]
+                    if uid_col < len(r) and str(r[uid_col]).strip() == target_uid:
+                        ws.delete_rows(idx)
+                        clear_sheet_cache()
+                        return True
+                return False
+            except Exception:
+                return False
+
+        uc1, uc2, uc3, uc4 = st.columns(4)
+        with uc1:
+            if st.button("🍽️ 최근 식단 1건 취소", use_container_width=True):
+                if delete_last_user_row(meal_ws, user_id):
+                    st.session_state.pop("last_analysis", None)
+                    st.toast("최근 식단 기록 1건이 삭제되었습니다.")
+                    st.rerun()
+                else:
+                    st.warning("삭제할 식단 기록이 없습니다.")
+        with uc2:
+            if st.button("💧 최근 수분 1건 취소", use_container_width=True):
+                if delete_last_user_row(water_ws, user_id):
+                    st.toast("최근 수분 기록 1건이 삭제되었습니다.")
+                    st.rerun()
+                else:
+                    st.warning("삭제할 수분 기록이 없습니다.")
+        with uc3:
+            if st.button("📊 최근 인바디 1건 취소", use_container_width=True):
+                if delete_last_user_row(inbody_ws, user_id):
+                    st.session_state.pop("last_analysis", None)
+                    st.toast("최근 인바디 기록 1건이 삭제되었습니다.")
+                    st.rerun()
+                else:
+                    st.warning("삭제할 인바디 기록이 없습니다.")
+        with uc4:
+            if st.button("💉 최근 주사 1건 취소", use_container_width=True):
+                if delete_last_user_row(injection_ws, user_id):
+                    st.toast("최근 주사 기록 1건이 삭제되었습니다.")
+                    st.rerun()
+                else:
+                    st.warning("삭제할 주사 기록이 없습니다.")
 
 # ==========================================
 # TAB 2: 주별 상세 기록 (입력 폼 제거 · 순수 조회 & AI 주간 진단 전용)
