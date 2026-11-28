@@ -446,9 +446,17 @@ if not st.session_state.logged_in_user:
                 init_date = st.date_input("최근 투약일", value=date.today())
                 init_site = st.selectbox("최근 주사 부위", INJECTION_SITES, index=0)
             init_goals = st.multiselect(
-                "중점 관리 목표",
-                ["근손실 방어", "메스꺼움·속쓰림 완화", "변비·소화불량 관리", "수분 섭취 습관화"],
-                default=["근손실 방어", "수분 섭취 습관화"],
+                "중점 관리 목표 (복수 선택 가능)",
+                [
+                    "체지방 집중 감량",
+                    "근손실 방어 & 단백질 목표 달성",
+                    "메스꺼움·속쓰림·역류 완화",
+                    "변비·더부룩함(위장관 부담) 관리",
+                    "수분 섭취 습관화 & 탈수 예방",
+                    "폭식·야식 차단 및 소식 습관 형성",
+                    "감량 정체기 돌파 & 반등 방지",
+                ],
+                default=["체지방 집중 감량", "근손실 방어 & 단백질 목표 달성", "수분 섭취 습관화 & 탈수 예방"],
             )
             reg_btn = st.form_submit_button("등록 완료 및 시작하기", type="primary", use_container_width=True)
             if reg_btn:
