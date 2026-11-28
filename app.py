@@ -1143,11 +1143,24 @@ with tab_weekly:
     )
     selected_week = st.selectbox("조회할 주차 선택", all_weeks, index=0)
 
-    w_doses = [r for r in dose_records if r.get("week_label") == selected_week]
-    w_meals = [r for r in meal_records if r.get("week_label") == selected_week]
-    w_waters = [r for r in water_records if r.get("week_label") == selected_week]
-    w_ibs = [r for r in ib_records if r.get("week_label") == selected_week]
-    w_conds = [r for r in cond_records if r.get("week_label") == selected_week]
+    def match_week(rec: dict, target_w: str) -> bool:
+        wl = str(rec.get("week_label") or rec.get("주차") or "").strip()
+        if wl == target_w:
+            return True
+        ts = str(rec.get("timestamp") or "").strip()
+        if len(ts) >= 10:
+            try:
+                dt_obj = datetime.strptime(ts[:10], "%Y-%m-%d")
+                return get_week_label(dt_obj) == target_w
+            except ValueError:
+                pass
+        return False
+
+    w_doses = [r for r in dose_records if match_week(r, sel_week)]
+    w_meals = [r for r in meal_records if match_week(r, sel_week)]
+    w_waters = [r for r in water_records if match_week(r, sel_week)]
+    w_ibs = [r for r in ib_records if match_week(r, sel_week)]
+    w_conds = [r for r in cond_records if match_week(r, sel_week)]
 
     if w_meals:
         df_wm = pd.DataFrame(w_meals)
@@ -1244,6 +1257,8 @@ with tab_weekly:
             matched_col = next((c for c in candidates if c in df_wib.columns), None)
             df_wib[std_col] = pd.to_numeric(df_wib[matched_col], errors="coerce").fillna(0) if matched_col else 0.0
         df_wib["날짜"] = df_wib["timestamp"].astype(str).str[:10]
+        mask_w_fat = (df_wib["fat_kg"] <= 0) & (df_wib["weight_kg"] > 0) & (df_wib["fat_pct"] > 0)
+        df_wib.loc[mask_w_fat, "fat_kg"] = (df_wib.loc[mask_w_fat, "weight_kg"] * df_wib.loc[mask_w_fat, "fat_pct"] / 100.0).round(2)
 
         # 기준점 계산: 주 내 2건 이상이면 주 첫 측정 대비, 1건이면 직전 전체 기록 대비 변화량 계산
         last_w = df_wib["weight_kg"].iloc[-1]
