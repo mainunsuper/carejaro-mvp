@@ -302,6 +302,9 @@ if not st.session_state["auth_user"]:
                     else:
                         stored_hash = str(user_s[-1].get("password_hash", "")).strip()
                         if not stored_hash:
+                            if len(in_pw) < 8:
+                                st.warning("보안을 위해 비밀번호는 8자리 이상으로 설정해 주세요.")
+                                st.stop()
                             d_mg = float(user_s[-1].get("dose_mg", 5.0))
                             w_used = int(user_s[-1].get("weeks_used", 4))
                             d_str = str(user_s[-1].get("last_dose_date", ""))
@@ -319,7 +322,7 @@ if not st.session_state["auth_user"]:
         with st.form("signup_form"):
             st.caption("개인정보 보호를 위해 실명이나 연락처 대신 임의의 닉네임을 사용해 주세요.")
             new_id = st.text_input("사용할 닉네임 코드 *", placeholder="예: 다이어터01").strip()
-            new_pw = st.text_input("비밀번호 설정 (4자리 이상 권장) *", type="password").strip()
+            new_pw = st.text_input("비밀번호 설정 (8자리 이상 필수) *", type="password", placeholder="8자리 이상 입력").strip()
             
             sc1, sc2 = st.columns(2)
             with sc1:
@@ -340,6 +343,8 @@ if not st.session_state["auth_user"]:
             if btn_signup:
                 if not new_id or not new_pw:
                     st.warning("닉네임과 비밀번호는 필수 입력 항목입니다.")
+                elif len(new_pw) < 8:
+                    st.warning("보안을 위해 비밀번호는 8자리 이상 입력해 주세요.")
                 elif settings_ws is not None:
                     s_records = settings_ws.get_all_records()
                     if any(str(r.get("user_id")) == new_id for r in s_records):
