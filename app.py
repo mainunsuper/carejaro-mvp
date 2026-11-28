@@ -3,7 +3,7 @@ import time
 import hashlib
 import hmac
 import base64
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, date, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 
@@ -515,7 +515,7 @@ if not st.session_state.logged_in_user:
                 init_dose_count = st.number_input("현재까지 맞은 누적 회차 (회)", min_value=1, max_value=200, value=1, step=1)
                 init_height = st.number_input("신장 (cm)", min_value=130.0, max_value=210.0, value=170.0, step=0.5)
             with c2:
-                init_date = st.date_input("최근 투약일", value=date.today())
+                init_date = st.date_input("최근 투약일", value=now_kst().date())
                 init_site = st.selectbox("최근 주사 부위", INJECTION_SITES, index=0)
             init_goals = st.multiselect(
                 "중점 관리 목표 (복수 선택 가능)",
@@ -616,7 +616,7 @@ except (ValueError, TypeError):
     base_dose_count = 1 if not dose_records else 0
 
 total_doses_count = max(1, base_dose_count + len(dose_records))
-current_week_label = get_week_label(date.today())
+current_week_label = get_week_label(now_kst().date())
 
 latest_weight = 75.0
 if ib_records:
@@ -826,7 +826,7 @@ with tab_today:
             dose_opts = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
             def_idx = dose_opts.index(current_dose_mg) if current_dose_mg in dose_opts else 0
             new_dose_mg = st.selectbox("투약 용량 (mg) · 증량/감량 선택", dose_opts, index=def_idx)
-            new_dose_date = st.date_input("투약 날짜", value=date.today())
+            new_dose_date = st.date_input("투약 날짜", value=now_kst().date())
         with dc2:
             new_dose_time = st.time_input("투약 시간", value=now_kst().time())
             site_idx = INJECTION_SITES.index(rec_next_site) if rec_next_site in INJECTION_SITES else 0
@@ -857,7 +857,7 @@ with tab_today:
             st.success("✅ 투약 기록이 저장되었으며 상단 주기가 최신화되었습니다!")
             st.rerun()
 
-    today_str = date.today().strftime("%Y-%m-%d")
+    today_str = now_kst().date().strftime("%Y-%m-%d")
     today_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(today_str)]
     today_waters = [r for r in water_records if str(r.get("timestamp", "")).startswith(today_str)]
 
@@ -1340,7 +1340,7 @@ with tab_weekly:
         df_wc.columns = ["날짜", "증상", "컨디션(1~5)", "메모"]
         st.dataframe(df_wc, use_container_width=True, hide_index=True)
 
-    report_quota_key = f"ai_report_cnt_{date.today().strftime('%Y-%m-%d')}"
+    report_quota_key = f"ai_report_cnt_{now_kst().date().strftime('%Y-%m-%d')}"
     st.session_state.setdefault(report_quota_key, 0)
     weekly_cache_key = f"weekly_report_{selected_week}"
 
@@ -1393,7 +1393,7 @@ with tab_weekly:
 with tab_monthly:
     all_months = sorted(
         list(
-            {date.today().strftime("%Y-%m")}
+            {now_kst().date().strftime("%Y-%m")}
             | {str(r.get("timestamp", ""))[:7] for r in ib_records if len(str(r.get("timestamp", ""))) >= 7}
             | {str(r.get("timestamp", ""))[:7] for r in meal_records if len(str(r.get("timestamp", ""))) >= 7}
             | {str(r.get("dose_datetime", ""))[:7] for r in dose_records if len(str(r.get("dose_datetime", ""))) >= 7}
