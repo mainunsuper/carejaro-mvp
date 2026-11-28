@@ -1175,7 +1175,7 @@ with tab_weekly:
         st.dataframe(df_show, use_container_width=True, hide_index=True)
 
     if w_ibs:
-        st.markdown("##### ⚖️ 주간 인바디 측정 기록")
+        st.markdown("##### ⚖️ 주간 인바디 변화 & 측정 기록")
         df_wib = pd.DataFrame(w_ibs)
         col_aliases = {
             "weight_kg": ["weight_kg", "weight", "체중", "체중(kg)"],
@@ -1186,6 +1186,72 @@ with tab_weekly:
         for std_col, candidates in col_aliases.items():
             matched_col = next((c for c in candidates if c in df_wib.columns), None)
             df_wib[std_col] = pd.to_numeric(df_wib[matched_col], errors="coerce").fillna(0) if matched_col else 0.0
+        df_wib["날짜"] = df_wib["timestamp"].astype(str).str[:10]
+
+        # 기준점 계산: 주 내 2건 이상이면 주 첫 측정 대비, 1건이면 직전 전체 기록 대비 변화량 계산
+        last_w = df_wib["weight_kg"].iloc[-1]
+        last_m = df_wib["muscle_kg"].iloc[-1]
+        last_f = df_wib["fat_kg"].iloc[-1]
+        last_fp = df_wib["fat_pct"].iloc[-1]
+
+        if len(df_wib) >= 2:
+            base_w, base_m, base_f, base_fp = (
+                df_wib["weight_kg"].iloc[0],
+                df_wib["muscle_kg"].iloc[0],
+                df_wib["fat_kg"].iloc[0],
+                df_wib["fat_pct"].iloc[0],
+            )
+            delta_label = "주간 첫 측정 대비"
+        else:
+            prev_ibs = [r for r in ib_records if str(r.get("timestamp", "")) < str(df_wib["timestamp"].iloc[0])]
+            if prev_ibs:
+                df_prev = pd.DataFrame(prev_ibs)
+                for std_col, candidates in col_aliases.items():
+                    m_col = next((c for c in candidates if c in df_prev.columns), None)
+                    df_prev[std_col] = pd.to_numeric(df_prev[m_col], errors="coerce").fillna(0) if m_col else 0.0
+                base_w, base_m, base_f, base_fp = (
+                    df_prev["weight_kg"].iloc[-1],
+                    df_prev["muscle_kg"].iloc[-1],
+                    df_prev["fat_kg"].iloc[-1],
+                    df_prev["fat_pct"].iloc[-1],
+                )
+                delta_label = "직전 측정 대비"
+            else:
+                base_w, base_m, base_f, base_fp = last_w, last_m, last_f, last_fp
+                delta_label = "첫 측정 기준"
+
+        st.caption(f"변화량 기준: {delta_label}")
+        wic1, wic2, wic3, wic4 = st.columns(4)
+        wic1.metric("체중", f"{last_w:.1f} kg", f"{last_w - base_w:+.1f} kg", delta_color="inverse")
+        wic2.metric("골격근량", f"{last_m:.1f} kg", f"{last_m - base_m:+.1f} kg")
+        wic3.metric("체지방량", f"{last_f:.1f} kg", f"{last_f - base_f:+.1f} kg", delta_color="inverse")
+        wic4.metric("체지방률", f"{last_fp:.1f} %", f"{last_fp - base_fp:+.1f} %", delta_color="inverse")
+
+        if len(df_wib) >= 2:
+            df_wmelt = df_wib.melt(
+                id_vars=["날짜"],
+                value_vars=["weight_kg", "muscle_kg", "fat_kg"],
+                var_name="지표",
+                value_name="수치(kg)",
+            )
+            df_wmelt["지표"] = df_wmelt["지표"].map({
+                "weight_kg": "체중(kg)",
+                "muscle_kg": "골격근량(kg)",
+                "fat_kg": "체지방량(kg)",
+            })
+            w_ib_chart = (
+                alt.Chart(df_wmelt)
+                .mark_line(point=True, strokeWidth=2.5)
+                .encode(
+                    x=alt.X("날짜:N", title="측정일"),
+                    y=alt.Y("수치(kg):Q", title="무게 (kg)", scale=alt.Scale(zero=False)),
+                    color=alt.Color("지표:N", scale=alt.Scale(range=["#0F172A", "#0D9488", "#F59E0B"])),
+                    tooltip=["날짜", "지표", "수치(kg)"],
+                )
+                .properties(height=190)
+            )
+            st.altair_chart(w_ib_chart, use_container_width=True)
+
         df_wib_show = df_wib[["timestamp", "weight_kg", "muscle_kg", "fat_kg", "fat_pct"]]
         df_wib_show.columns = ["측정일시", "체중(kg)", "골격근(kg)", "체지방량(kg)", "체지방률(%)"]
         st.dataframe(df_wib_show, use_container_width=True, hide_index=True)
