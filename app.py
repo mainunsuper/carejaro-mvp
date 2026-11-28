@@ -453,14 +453,6 @@ with tab_today:
 
     st.divider()
     
-    # 3) 컨디션 및 부작용 체크 (단독 저장 지원)
-    st.subheader("🩺 오늘의 컨디션 & 부작용 체크")
-    symptoms = st.multiselect(
-        "해당하는 증상을 선택하세요",
-        ["없음 (컨디션 양호)", "울렁거림/메스꺼움", "속쓰림/위산 역류", "변비/복부 팽만", "피로감/어지럼증", "식욕 폭발(가짜 배고픔)"],
-        default=["없음 (컨디션 양호)"]
-    )
-    
     # 오늘 저장된 컨디션 불러오기 (새로고침해도 선택 상태 유지)
     cond_records = []
     if condition_ws is not None:
