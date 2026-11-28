@@ -915,6 +915,22 @@ with tab_today:
                         if res.image_type == "INVALID":
                             st.warning(res.coaching_feedback)
                         elif res.image_type == "INBODY":
+                            fat_kg_val = res.body_fat_mass_kg
+                            if fat_kg_val <= 0 and res.weight_kg > 0 and res.body_fat_pct > 0:
+                                fat_kg_val = round(res.weight_kg * (res.body_fat_pct / 100.0), 2)
+                            elif res.body_fat_pct <= 0 and res.weight_kg > 0 and fat_kg_val > 0:
+                                res.body_fat_pct = round((fat_kg_val / res.weight_kg) * 100.0, 2)
+
+                            ws_map["inbody_logs"].append_row([
+                                now_ts,
+                                user_id,
+                                str(round(res.weight_kg, 2)),
+                                str(round(res.skeletal_muscle_kg, 2)),
+                                str(round(fat_kg_val, 2)),
+                                str(round(res.body_fat_pct, 2)),
+                                res.coaching_feedback,
+                                current_week_label,
+                            ])
                             ws_map["inbody_logs"].append_row([
                                 now_ts,
                                 user_id,
@@ -1413,6 +1429,10 @@ with tab_monthly:
             else:
                 df_ib[std_col] = 0.0
         df_ib["날짜"] = df_ib["timestamp"].astype(str).str[:10]
+
+        # ▼ 이 2줄을 여기에 추가하세요 (first_w, last_w 계산 바로 위)
+        mask_calc_fat = (df_ib["fat_kg"] <= 0) & (df_ib["weight_kg"] > 0) & (df_ib["fat_pct"] > 0)
+        df_ib.loc[mask_calc_fat, "fat_kg"] = (df_ib.loc[mask_calc_fat, "weight_kg"] * df_ib.loc[mask_calc_fat, "fat_pct"] / 100.0).round(2)
 
         first_w, last_w = df_ib["weight_kg"].iloc[0], df_ib["weight_kg"].iloc[-1]
         first_m, last_m = df_ib["muscle_kg"].iloc[0], df_ib["muscle_kg"].iloc[-1]
