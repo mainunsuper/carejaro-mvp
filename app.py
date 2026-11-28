@@ -845,7 +845,7 @@ with tab_today:
     portion_ratio = st.slider("실제 섭취량 비율 (남겼을 때 조절)", min_value=10, max_value=150, value=100, step=10, format="%d%%")
 
     uploaded_file = st.file_uploader("음식 사진, 영양제 라벨 또는 인바디/체중계 화면 업로드", type=["jpg", "jpeg", "png", "webp"])
-        if uploaded_file is not None:
+    if uploaded_file is not None:
         img = Image.open(uploaded_file).convert("RGB")
         st.image(img, caption="업로드된 이미지", use_container_width=True)
         if st.button("🔍 AI 자동 판별 · 분석 및 기록 저장", key="btn_photo_ai", type="primary", use_container_width=True):
