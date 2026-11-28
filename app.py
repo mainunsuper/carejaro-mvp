@@ -146,6 +146,29 @@ def safe_get_records(ws) -> list[dict]:
         return []
     return load_sheet_records_cached(ws.title)
 
+def call_gemini_safe(contents, schema, temperature=0.2):
+    models_to_try = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite"]
+    last_err = None
+    for idx, model_name in enumerate(models_to_try):
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                    temperature=temperature,
+                ),
+            )
+        except Exception as e:
+            last_err = e
+            err_msg = str(e)
+            if "503" in err_msg or "UNAVAILABLE" in err_msg or "429" in err_msg:
+                time.sleep(1.5 * (idx + 1))
+                continue
+            raise e
+    raise last_err
+
 def clear_sheet_cache():
     load_sheet_records_cached.clear()
 
@@ -794,13 +817,7 @@ with tab_today:
                 
                 try:
                     response = client.models.generate_content(
-                        model="gemini-3.8-flash",
-                        contents=[image, prompt],
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema=UnifiedAnalysisResult,
-                            temperature=0.2,
-                        ),
+                        response = call_gemini_safe([image, prompt], UnifiedAnalysisResult, temperature=0.2),
                     )
                 except Exception as api_err:
                     st.error(f"Gemini API 호출 오류 상세: {api_err}")
