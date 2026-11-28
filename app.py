@@ -260,6 +260,17 @@ CURATION_CATALOG = {
     }
 }
 
+interest_options = [
+    "💪 근손실 방어 & 체지방 감량",
+    "🤢 위장 부작용 완화 (울렁거림·변비)",
+    "🥗 간편식 & 외식 메뉴 가이드",
+    "🏋️ 운동 병행 퍼포먼스",
+    "💧 수분 & 피로·어지럼증 관리",
+    "📉 정체기 돌파 & 유지어터 준비"
+]
+
+dose_options = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
+
 # --- UI 영역 ---
 st.title("💉 케어자로")
 st.caption("식단·인바디·수분까지 한 번에 관리하는 GLP-1 맞춤 코치")
@@ -291,7 +302,6 @@ if not st.session_state["auth_user"]:
                     else:
                         stored_hash = str(user_s[-1].get("password_hash", "")).strip()
                         if not stored_hash:
-                            # 기존 비밀번호 미등록 계정 최초 비밀번호 설정 지원
                             d_mg = float(user_s[-1].get("dose_mg", 5.0))
                             w_used = int(user_s[-1].get("weeks_used", 4))
                             d_str = str(user_s[-1].get("last_dose_date", ""))
@@ -314,19 +324,11 @@ if not st.session_state["auth_user"]:
             sc1, sc2 = st.columns(2)
             with sc1:
                 new_height = st.number_input("신장 (cm) * · BMI 자동계산용", min_value=130.0, max_value=220.0, value=170.0, step=0.5)
-                new_dose = st.selectbox("현재 투약 용량 (mg)", [2.5, 5.0, 7.5, 10.0, 12.5, 15.0], index=0)
+                new_dose = st.selectbox("현재 투약 용량 (mg)", dose_options, index=0)
             with sc2:
                 new_dose_date = st.date_input("최근 주사일", value=date.today())
                 new_weeks = st.number_input("현재 용량 유지 주차", min_value=1, max_value=52, value=1)
                 
-            interest_options = [
-                "💪 근손실 방어 & 체지방 감량",
-                "🤢 위장 부작용 완화 (울렁거림·변비)",
-                "🥗 간편식 & 외식 메뉴 가이드",
-                "🏋️ 운동 병행 퍼포먼스",
-                "💧 수분 & 피로·어지럼증 관리",
-                "📉 정체기 돌파 & 유지어터 준비"
-            ]
             new_interests = st.multiselect(
                 "주요 관심사 · 관리 목표 (복수 선택 가능)",
                 interest_options,
@@ -361,9 +363,6 @@ if not st.session_state["auth_user"]:
 # 인증 완료 후 사용자 데이터 로드
 user_id = st.session_state["auth_user"]
 st.sidebar.success(f"👤 **{user_id}** 님 접속 중")
-if st.sidebar.button("로그아웃", use_container_width=True):
-    st.session_state["auth_user"] = None
-    st.rerun()
 
 meal_records, ib_records, water_records, inj_records, cond_records = [], [], [], [], []
 if meal_ws is not None:
@@ -418,25 +417,37 @@ if settings_ws is not None:
 
 latest_weight = float(ib_records[-1]["weight_kg"]) if ib_records else 82.0
 prev_muscle = float(ib_records[-1]["skeletal_muscle_kg"]) if (ib_records and float(ib_records[-1].get("skeletal_muscle_kg", 0)) > 0) else None
-
-dose_options = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
 default_dose_idx = dose_options.index(saved_dose_mg) if saved_dose_mg in dose_options else 1
 
-with st.expander("⚙️ 내 투약 및 신체 설정 (수정 시 자동 저장)", expanded=False):
-    col1, col2 = st.columns(2)
-    with col1:
-        current_weight = st.number_input("현재 체중 (kg) · 인바디 자동연동", min_value=40.0, max_value=200.0, value=latest_weight, step=0.1)
-        height_cm = st.number_input("신장 (cm) · BMI 자동계산용", min_value=130.0, max_value=220.0, value=saved_height_cm, step=0.5)
-        dose_mg = st.selectbox("현재 투약 용량 (mg)", dose_options, index=default_dose_idx)
-    with col2:
-        last_dose_date = st.date_input("최근 주사일", value=saved_dose_date)
-        weeks_used = st.number_input("해당 용량 유지 주차", min_value=1, max_value=52, value=saved_weeks_used)
-        st.caption(f"🎯 **등록된 관심사:**\n{saved_interests}")
-        
-    if st.button("💾 내 설정 저장하기", use_container_width=True):
-        save_user_settings(settings_ws, user_id, dose_mg, last_dose_date, weeks_used, h_cm=height_cm)
-        st.toast("✅ 설정이 영구 저장되었습니다!")
+# [개선 1] 사이드바 내 정보·용량 수정 설정 버튼 (가입 시 잘못 입력한 키·용량 언제든 수정 가능)
+with st.sidebar.expander("⚙️ 내 기본 정보 · 용량 수정", expanded=False):
+    st.caption("가입 시 잘못 입력한 신장(cm)이나 초기 투약 정보를 수정할 수 있습니다.")
+    edit_height = st.number_input("신장 (cm)", min_value=130.0, max_value=220.0, value=saved_height_cm, step=0.5)
+    edit_dose = st.selectbox("기준 투약 용량 (mg)", dose_options, index=default_dose_idx)
+    edit_dose_date = st.date_input("최근 주사일", value=saved_dose_date)
+    edit_weeks = st.number_input("현재 용량 유지 주차", min_value=1, max_value=52, value=saved_weeks_used)
+    
+    parsed_saved_interests = [x.strip() for x in saved_interests.split(",") if x.strip() in interest_options]
+    edit_interests = st.multiselect("관심사 수정", interest_options, default=parsed_saved_interests if parsed_saved_interests else ["💪 근손실 방어 & 체지방 감량"])
+    
+    if st.button("💾 수정사항 저장하기", type="primary", use_container_width=True):
+        save_user_settings(
+            settings_ws, user_id, edit_dose, edit_dose_date, int(edit_weeks),
+            h_cm=float(edit_height), interests_str=", ".join(edit_interests)
+        )
+        st.toast("✅ 기본 정보 및 투약 설정이 수정되었습니다!")
         st.rerun()
+
+if st.sidebar.button("로그아웃", use_container_width=True):
+    st.session_state["auth_user"] = None
+    st.rerun()
+
+# 현재 활성 상태 변수
+current_weight = latest_weight
+height_cm = saved_height_cm
+dose_mg = saved_dose_mg
+last_dose_date = saved_dose_date
+weeks_used = saved_weeks_used
 
 # 일일 권장 목표 계산
 target_protein = round(current_weight * 1.5)
@@ -454,22 +465,75 @@ tab_today, tab_weekly, tab_monthly = st.tabs([
 ])
 
 # ==========================================
-# TAB 1: 오늘 기록 & 분석
+# TAB 1: 오늘 기록 & 분석 (주사 용량·시간·부위 + 영양 + 컨디션 + 사진 분석 통합)
 # ==========================================
 with tab_today:
-    top_bar1, top_bar2 = st.columns([2.2, 1])
-    with top_bar1:
-        st.subheader(f"📊 투약 {days_elapsed}일 차 ({dose_mg}mg · {weeks_used}주차)")
-    with top_bar2:
-        if st.button("💉 오늘 주사 맞음", use_container_width=True, help="클릭 시 최근 주사일을 오늘로 변경하고 유지 주차를 +1주 자동 업데이트합니다."):
-            added_weeks = max(1, round(days_elapsed / 7)) if days_elapsed >= 5 else 0
-            new_weeks = weeks_used + added_weeks
-            save_user_settings(settings_ws, user_id, dose_mg, date.today(), new_weeks)
-            st.toast(f"💉 오늘({date.today()}) 투약 기록 완료! ({new_weeks}주차 반영)")
-            st.rerun()
-
+    st.subheader(f"📊 투약 {days_elapsed}일 차 ({dose_mg}mg · {weeks_used}주차)")
     st.caption(f"현재 추정 체내 약물 잔존량: **{active_mg}mg** | 기준 주차: {current_week_label}")
     st.info(f"**{phase_title}**\n\n{phase_guide}")
+
+    # [개선 2] 오늘 주사 맞음 + 용량·시간·부위 통합 입력 (클릭 시 전체 활성화 및 주기 자동 갱신)
+    site_options = [
+        "복부 좌측 (배꼽 왼쪽 5cm 이상)",
+        "복부 우측 (배꼽 오른쪽 5cm 이상)",
+        "허벅지 좌측 (앞·바깥쪽)",
+        "허벅지 우측 (앞·바깥쪽)",
+        "상완 좌측 (팔뚝 뒤쪽)",
+        "상완 우측 (팔뚝 뒤쪽)"
+    ]
+    default_site_idx = 0
+    last_inj_hint = ""
+    if inj_records:
+        last_inj = inj_records[-1]
+        last_site = str(last_inj.get("site", ""))
+        last_time = str(last_inj.get("injected_at", ""))
+        if last_site in site_options:
+            default_site_idx = (site_options.index(last_site) + 1) % len(site_options)
+        last_inj_hint = f"직전 투여: {last_time} · {last_site} ({last_inj.get('dose_mg')}mg)"
+
+    with st.expander("💉 오늘 주사 맞음 · 용량·시간·부위 기록하기", expanded=False):
+        if last_inj_hint:
+            st.caption(f"📌 {last_inj_hint} → 권장 로테이션: **{site_options[default_site_idx]}**")
+        with st.form("today_injection_form"):
+            ic1, ic2 = st.columns(2)
+            with ic1:
+                today_inj_dose = st.selectbox("투약 용량 (mg) · 증량/감량 선택", dose_options, index=default_dose_idx)
+                today_inj_date = st.date_input("투약 날짜", value=date.today())
+            with ic2:
+                today_inj_time = st.time_input("투약 시간", value=datetime.now().time())
+                today_inj_site = st.selectbox("주사 부위", site_options, index=default_site_idx)
+                
+            today_inj_memo = st.text_input("메모 (선택)", placeholder="예: 5mg 첫 증량 투약, 아침 공복")
+            btn_inj_submit = st.form_submit_button("✅ 주사 맞음 저장 (주기·잔존량 전체 활성화)", type="primary", use_container_width=True)
+            
+            if btn_inj_submit:
+                injected_at_str = f"{today_inj_date.strftime('%Y-%m-%d')} {today_inj_time.strftime('%H:%M')}"
+                inj_week_label = get_week_label(today_inj_date)
+                
+                if injection_ws is not None:
+                    try:
+                        injection_ws.append_row([
+                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            user_id,
+                            injected_at_str,
+                            today_inj_dose,
+                            today_inj_site,
+                            today_inj_memo,
+                            inj_week_label
+                        ])
+                    except Exception as e:
+                        st.error(f"투약 기록 저장 중 오류: {e}")
+                
+                # 용량이 바뀌었으면 해당 용량 1주차로 자동 리셋, 동일 용량이면 유지 주차 누적
+                if float(today_inj_dose) != float(saved_dose_mg):
+                    new_weeks = 1
+                else:
+                    diff_days = (today_inj_date - saved_dose_date).days
+                    new_weeks = (weeks_used + max(1, round(diff_days / 7))) if diff_days >= 5 else weeks_used
+                    
+                save_user_settings(settings_ws, user_id, float(today_inj_dose), today_inj_date, new_weeks)
+                st.toast(f"💉 {today_inj_dose}mg ({injected_at_str}) 투약 반영 완료! 대시보드가 업데이트됩니다.")
+                st.rerun()
 
     today_str = datetime.now().strftime("%Y-%m-%d")
     today_cal = sum(int(r.get("calories", 0)) for r in meal_records if str(r.get("timestamp", "")).startswith(today_str))
@@ -516,7 +580,7 @@ with tab_today:
 
     st.divider()
 
-    # 3) 컨디션 및 부작용 체크 (1개 통합 · 선택 시 자동 덮어쓰기 저장)
+    # 3) 컨디션 및 부작용 체크 (선택 시 자동 덮어쓰기 저장)
     today_cond = [r for r in cond_records if str(r.get("date")) == today_str]
     default_syms = [x.strip() for x in str(today_cond[-1].get("symptoms", "")).split(",") if x.strip()] if today_cond else ["없음 (컨디션 양호)"]
 
@@ -675,69 +739,10 @@ with tab_today:
             st.caption("※ 이 추천은 제휴 마케팅 활동의 일환으로, 구매 시 일정액의 수수료를 제공받을 수 있습니다.")
 
 # ==========================================
-# TAB 2: 주별 상세 기록 (투약 부위·시간 + 주간 식단/인바디/AI 리포트)
+# TAB 2: 주별 상세 기록 (입력 폼 제거 · 순수 조회 & AI 주간 진단 전용)
 # ==========================================
 with tab_weekly:
-    st.subheader("🗓️ 주별 상세 기록 & 투약 부위 관리")
-    
-    site_options = [
-        "복부 좌측 (배꼽 왼쪽 5cm 이상)",
-        "복부 우측 (배꼽 오른쪽 5cm 이상)",
-        "허벅지 좌측 (앞·바깥쪽)",
-        "허벅지 우측 (앞·바깥쪽)",
-        "상완 좌측 (팔뚝 뒤쪽)",
-        "상완 우측 (팔뚝 뒤쪽)"
-    ]
-    
-    default_site_idx = 0
-    if inj_records:
-        last_inj = inj_records[-1]
-        last_site = str(last_inj.get("site", ""))
-        last_time = str(last_inj.get("injected_at", ""))
-        st.info(f"📌 **직전 투여:** {last_time} · **{last_site}** ({last_inj.get('dose_mg')}mg)")
-        if last_site in site_options:
-            default_site_idx = (site_options.index(last_site) + 1) % len(site_options)
-            st.caption(f"💡 부위 뭉침 방지를 위해 이번 주에는 **{site_options[default_site_idx]}** 투여를 권장합니다.")
-
-    with st.expander("💉 이번 주 주사 시간 · 부위 기록하기", expanded=True):
-        with st.form("weekly_injection_form"):
-            ic1, ic2 = st.columns(2)
-            with ic1:
-                inj_date = st.date_input("투약 날짜", value=date.today())
-                inj_dose = st.selectbox("투약 용량 (mg)", dose_options, index=default_dose_idx)
-            with ic2:
-                inj_time = st.time_input("투약 시간", value=datetime.now().time())
-                inj_site = st.selectbox("주사 부위 선택", site_options, index=default_site_idx)
-                
-            inj_memo = st.text_input("특이사항 메모 (선택)", placeholder="예: 아침 공복 투약, 따끔거림 없음")
-            submitted_inj = st.form_submit_button("✅ 주사 시간·부위 저장 및 주기 자동 갱신", type="primary", use_container_width=True)
-            
-            if submitted_inj:
-                injected_at_str = f"{inj_date.strftime('%Y-%m-%d')} {inj_time.strftime('%H:%M')}"
-                inj_week_label = get_week_label(inj_date)
-                
-                if injection_ws is not None:
-                    try:
-                        injection_ws.append_row([
-                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                            user_id,
-                            injected_at_str,
-                            inj_dose,
-                            inj_site,
-                            inj_memo,
-                            inj_week_label
-                        ])
-                    except Exception as e:
-                        st.error(f"투약 기록 저장 중 오류: {e}")
-                
-                diff_days = (inj_date - saved_dose_date).days
-                new_weeks = (weeks_used + max(1, round(diff_days / 7))) if diff_days >= 5 else weeks_used
-                save_user_settings(settings_ws, user_id, inj_dose, inj_date, new_weeks)
-                
-                st.toast(f"💉 {injected_at_str} ({inj_site}) 저장 완료!")
-                st.rerun()
-
-    st.divider()
+    st.subheader("🗓️ 주별 상세 기록")
 
     all_weeks = set([current_week_label])
     for r in meal_records + ib_records + water_records + inj_records + cond_records:
@@ -819,13 +824,14 @@ with tab_weekly:
         with st.container(border=True):
             st.markdown(st.session_state[f"weekly_report_{selected_week}"])
 
-    st.markdown("##### 💉 해당 주차 투약 시간 · 부위 기록")
+    # [개선 3] 입력 폼 없이 해당 주차 투여 내역만 깔끔하게 표시
+    st.markdown("##### 💉 해당 주차 투약 시간 · 부위 내역")
     if w_inj:
         df_w_inj = pd.DataFrame(w_inj)[["injected_at", "dose_mg", "site", "memo"]]
         df_w_inj.columns = ["투약일시", "용량(mg)", "주사부위", "메모"]
         st.dataframe(df_w_inj, use_container_width=True, hide_index=True)
     else:
-        st.caption("선택한 주차에 기록된 주사 시간·부위 데이터가 없습니다.")
+        st.caption("선택한 주차에 기록된 주사 투약 내역이 없습니다. (오늘 기록 탭에서 기록할 수 있습니다)")
 
     st.markdown("##### 📊 해당 주차 인바디 기록")
     if w_inbody:
