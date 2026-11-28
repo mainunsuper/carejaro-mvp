@@ -115,6 +115,16 @@ st.markdown(
 DAILY_MEAL_AI_LIMIT = 6      # 하루 식단+인바디 AI 분석 상한
 DAILY_REPORT_AI_LIMIT = 2    # 하루 주간/월간 정밀 리포트 상한
 
+MANAGEMENT_GOALS = [
+    "체지방 집중 감량",
+    "근손실 방어 & 단백질 목표 달성",
+    "메스꺼움·속쓰림·역류 완화",
+    "변비·더부룩함(위장관 부담) 관리",
+    "수분 섭취 습관화 & 탈수 예방",
+    "폭식·야식 차단 및 소식 습관 형성",
+    "감량 정체기 돌파 & 반등 방지",
+]
+
 INJECTION_SITES = [
     "복부 좌측 (배꼽 왼쪽 5cm 이상)",
     "복부 우측 (배꼽 오른쪽 5cm 이상)",
@@ -208,13 +218,14 @@ def get_gspread_client():
 
 def find_secret_recursive(obj, keyword: str):
     if isinstance(obj, str) and keyword in obj:
-        return obj
+        return obj.strip()
     if hasattr(obj, "items"):
         for _, v in obj.items():
             found = find_secret_recursive(v, keyword)
             if found:
                 return found
     return None
+
 
 @st.cache_resource
 def get_worksheets():
@@ -259,7 +270,7 @@ def get_worksheets():
     return result_ws
 
 
-@st.cache_data(ttl=20)
+@st.cache_data(ttl=25)
 def safe_get_records(tab_name: str, uid: str = "") -> List[dict]:
     try:
         ws_map = get_worksheets()
@@ -368,6 +379,22 @@ def render_curation_card(cat_key: str):
     )
 
 
+def render_footer_disclaimer():
+    st.divider()
+    st.markdown(
+        """
+<div style="background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px;
+            padding:0.95rem 1.1rem; font-size:0.78rem; color:#64748B; line-height:1.55;">
+    ⚠️ <strong>의료 및 건강 관리 유의사항</strong><br>
+    • 본 서비스(케어자로)에서 제공하는 체내 약물 잔존량 추정치, 영양 분석 및 AI 코칭은 일반적인 약동학(반감기) 모델과 입력 데이터를 기반으로 한 <strong>자기관리 참고용 정보</strong>이며, 의사의 전문적인 의학적 진단·처방·투약 지시를 대체하지 않습니다.<br>
+    • 심한 구토, 지속적인 복통, 탈수, 저혈당 의심 증상 등 이상 반응이 나타날 경우 즉시 투약을 중단하고 담당 전문의와 상담하시기 바랍니다.<br>
+    • 추천 제품 링크를 통한 구매 시 서비스 운영자에게 소정의 제휴 수수료가 지급될 수 있으나, 구매자에게 추가 비용은 발생하지 않습니다.
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+
 # ==========================================
 # 5. 히어로 헤더 & 로그인 / 회원가입 게이트
 # ==========================================
@@ -393,7 +420,7 @@ if not st.session_state.logged_in_user:
 
     with tab_login:
         with st.form("login_form"):
-            in_uid = st.text_input("닉네임 코드 (예: care01)", placeholder="등록하신 영문/숫자 코드")
+            in_uid = st.text_input("닉네임 코드 (예: seongguk89)", placeholder="등록하신 영문/숫자 코드")
             in_pw = st.text_input("비밀번호 (8자리 이상)", type="password")
             submitted = st.form_submit_button("접속하기", type="primary", use_container_width=True)
             if submitted:
@@ -447,15 +474,7 @@ if not st.session_state.logged_in_user:
                 init_site = st.selectbox("최근 주사 부위", INJECTION_SITES, index=0)
             init_goals = st.multiselect(
                 "중점 관리 목표 (복수 선택 가능)",
-                [
-                    "체지방 집중 감량",
-                    "근손실 방어 & 단백질 목표 달성",
-                    "메스꺼움·속쓰림·역류 완화",
-                    "변비·더부룩함(위장관 부담) 관리",
-                    "수분 섭취 습관화 & 탈수 예방",
-                    "폭식·야식 차단 및 소식 습관 형성",
-                    "감량 정체기 돌파 & 반등 방지",
-                ],
+                MANAGEMENT_GOALS,
                 default=["체지방 집중 감량", "근손실 방어 & 단백질 목표 달성", "수분 섭취 습관화 & 탈수 예방"],
             )
             reg_btn = st.form_submit_button("등록 완료 및 시작하기", type="primary", use_container_width=True)
@@ -488,10 +507,11 @@ if not st.session_state.logged_in_user:
                         st.session_state.logged_in_user = uid_clean
                         st.rerun()
 
+    render_footer_disclaimer()
     st.stop()
 
 # ==========================================
-# 6. 로그인 사용자 데이터 로드 & 사이드바
+# 6. 로그인 사용자 데이터 로드 & 사이드바 (정보 수정 · 관리자 · 탈퇴)
 # ==========================================
 user_id = st.session_state.logged_in_user
 all_settings = safe_get_records("user_settings")
@@ -515,8 +535,15 @@ try:
 except ValueError:
     current_dose_mg = 2.5
 
+try:
+    current_height_cm = float(user_cfg.get("height_cm") or 170.0)
+except ValueError:
+    current_height_cm = 170.0
+
 saved_last_dose_str = str(user_cfg.get("last_dose_date") or datetime.now().strftime("%Y-%m-%d 09:00"))
 last_site = str(user_cfg.get("injection_site") or INJECTION_SITES[0])
+saved_goals_raw = [g.strip() for g in str(user_cfg.get("focus_goals") or "").split(",") if g.strip()]
+saved_goals_valid = [g for g in saved_goals_raw if g in MANAGEMENT_GOALS]
 
 last_dose_dt = pd.to_datetime(saved_last_dose_str, errors="coerce")
 if pd.isna(last_dose_dt):
@@ -541,12 +568,60 @@ target_water_ml = round(latest_weight * 32 / 100) * 100
 with st.sidebar:
     st.markdown(f"### 👤 `{user_id}` 님")
     st.caption(f"현재 용량: **{current_dose_mg}mg** · 권장 단백질 **{target_protein_g}g**")
+    if saved_goals_valid:
+        st.caption("🎯 목표: " + ", ".join(saved_goals_valid[:3]) + (" 외" if len(saved_goals_valid) > 3 else ""))
+
     if st.button("🚪 로그아웃", use_container_width=True):
         st.session_state.logged_in_user = None
         st.rerun()
 
     st.divider()
-    if user_id == "admin01":
+
+    # [복원 1] 가입 시 등록한 내 기본 정보 및 관리 목표 수정
+    with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
+        with st.form("edit_profile_form"):
+            dose_opts = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
+            p_dose_idx = dose_opts.index(current_dose_mg) if current_dose_mg in dose_opts else 0
+            edit_dose = st.selectbox("투약 용량 (mg)", dose_opts, index=p_dose_idx)
+            edit_height = st.number_input("신장 (cm)", min_value=130.0, max_value=210.0, value=current_height_cm, step=0.5)
+            edit_date = st.date_input("최근 투약일", value=last_dose_dt.date())
+            p_site_idx = INJECTION_SITES.index(last_site) if last_site in INJECTION_SITES else 0
+            edit_site = st.selectbox("최근 주사 부위", INJECTION_SITES, index=p_site_idx)
+            edit_goals = st.multiselect(
+                "중점 관리 목표",
+                MANAGEMENT_GOALS,
+                default=saved_goals_valid if saved_goals_valid else ["체지방 집중 감량", "근손실 방어 & 단백질 목표 달성"],
+            )
+            save_profile_btn = st.form_submit_button("정보 수정 저장", type="primary", use_container_width=True)
+            if save_profile_btn:
+                now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                orig_time = saved_last_dose_str.split(" ")[1] if " " in saved_last_dose_str else "09:00"
+                new_dose_dt_str = f"{edit_date.strftime('%Y-%m-%d')} {orig_time}"
+                all_rows = ws_map["user_settings"].get_all_values()
+                if len(all_rows) > 1:
+                    h = all_rows[0]
+                    u_idx = (h.index("user_id") + 1) if "user_id" in h else 1
+                    for r_idx, row in enumerate(all_rows[1:], start=2):
+                        if len(row) >= u_idx and row[u_idx - 1].strip() == user_id:
+                            if "dose_mg" in h:
+                                ws_map["user_settings"].update_cell(r_idx, h.index("dose_mg") + 1, str(edit_dose))
+                            if "last_dose_date" in h:
+                                ws_map["user_settings"].update_cell(r_idx, h.index("last_dose_date") + 1, new_dose_dt_str)
+                            if "injection_site" in h:
+                                ws_map["user_settings"].update_cell(r_idx, h.index("injection_site") + 1, edit_site)
+                            if "height_cm" in h:
+                                ws_map["user_settings"].update_cell(r_idx, h.index("height_cm") + 1, str(edit_height))
+                            if "focus_goals" in h:
+                                ws_map["user_settings"].update_cell(r_idx, h.index("focus_goals") + 1, ", ".join(edit_goals))
+                            if "updated_at" in h:
+                                ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
+                            break
+                clear_sheet_cache()
+                st.success("프로필 정보가 수정되었습니다!")
+                st.rerun()
+
+    # [복원 2] 관리자(admin) 전용 불필요 계정 일괄 삭제 패널
+    if user_id == "admin":
         st.divider()
         with st.expander("🛠️ 관리자 패널 · 사용자 계정 관리", expanded=True):
             all_u_list = safe_get_records("user_settings")
@@ -588,6 +663,8 @@ with st.sidebar:
                         st.rerun()
             else:
                 st.info("삭제 가능한 일반 사용자 계정이 없습니다.")
+
+    st.divider()
     with st.expander("⚠️ 회원 탈퇴 및 기록 삭제"):
         st.caption("탈퇴 시 모든 기록이 삭제되며 복구할 수 없습니다.")
         del_pw = st.text_input("비밀번호 확인", type="password", key="del_pw_input")
@@ -701,7 +778,7 @@ with tab_today:
                 h = all_rows[0]
                 u_idx = (h.index("user_id") + 1) if "user_id" in h else 1
                 for r_idx, row in enumerate(all_rows[1:], start=2):
-                    if len(row) >= u_idx and row[u_idx - 1] == user_id:
+                    if len(row) >= u_idx and row[u_idx - 1].strip() == user_id:
                         if "dose_mg" in h:
                             ws_map["user_settings"].update_cell(r_idx, h.index("dose_mg") + 1, str(new_dose_mg))
                         if "last_dose_date" in h:
@@ -759,6 +836,7 @@ with tab_today:
                 with st.spinner("이미지 유형을 판별하고 맞춤 데이터를 분석 중입니다..."):
                     img_prompt = f"""
                     당신은 GLP-1 비만치료제(마운자로 {current_dose_mg}mg, 투약 {days_elapsed}일 차) 투약자를 전담하는 영양·체성분 AI 코치입니다.
+                    사용자 중점 관리 목표: {', '.join(saved_goals_valid)}
                     [엄격한 주제 제한 규칙]
                     - 오직 음식, 음료, 영양제, 식단 또는 인바디/체중계 결과 화면만 분석하세요.
                     - 무관한 문서, 풍경, 사물 등이라면 `image_type`을 `'INVALID'`로 반환하고 수치는 모두 `0`, `coaching_feedback`에는 `"케어자로는 식단, 영양제 및 인바디 결과지만 분석할 수 있습니다."`라고 반환하세요.
@@ -844,6 +922,7 @@ with tab_today:
             with st.spinner("텍스트 식단 영양소를 분석 중입니다..."):
                 text_prompt = f"""
                 당신은 GLP-1 비만치료제(마운자로 {current_dose_mg}mg, 투약 {days_elapsed}일 차) 투약자의 전문 영양 코치입니다.
+                사용자 중점 관리 목표: {', '.join(saved_goals_valid)}
                 [엄격한 주제 제한 규칙]
                 - 오직 음식, 음료, 영양제, 식단 관리에 대해서만 분석하세요.
                 - 만약 입력된 내용이 음식이나 영양 관리와 전혀 무관한 질문(코딩, 번역, 일반 잡담, 창작 등)이라면 `image_type`을 `'INVALID'`로 설정하고 수치는 모두 `0`, `coaching_feedback`에는 `"케어자로는 식단, 영양 및 체성분 관리 전용 AI 코치입니다. 섭취하신 음식이나 영양제 내용을 입력해 주세요."`라고만 반환하세요.
@@ -970,7 +1049,7 @@ with tab_today:
 
 
 # ------------------------------------------
-# TAB 2: 주별 상세 기록 & 주간 AI 진단
+# TAB 2: 주별 상세 기록 & 주간 AI 진단 (전체 차트/테이블 복원)
 # ------------------------------------------
 with tab_weekly:
     all_weeks = sorted(
@@ -1020,7 +1099,6 @@ with tab_weekly:
     wc3.metric("일평균 단백질", f"{avg_prot} g")
     wc4.metric("일평균 수분", f"{avg_water:,} ml")
 
-    # 1) 일별 칼로리 · 단백질 추이 그래프
     if not daily_m.empty:
         st.markdown("##### 📊 일별 칼로리 & 단백질 섭취 추이")
         c_chart1, c_chart2 = st.columns(2)
@@ -1049,7 +1127,6 @@ with tab_weekly:
             )
             st.altair_chart(prot_bar, use_container_width=True)
 
-    # 2) 일별 수분 섭취 추이 그래프
     if not df_w_daily.empty:
         st.markdown("##### 💧 일별 수분 섭취량 추이")
         water_bar = (
@@ -1064,21 +1141,18 @@ with tab_weekly:
         )
         st.altair_chart(water_bar, use_container_width=True)
 
-    # 3) 주간 주사 기록 내역
     if w_doses:
         st.markdown("##### 💉 주간 투약 이력")
         df_wd = pd.DataFrame(w_doses)[["dose_datetime", "dose_mg", "injection_site"]]
         df_wd.columns = ["투약 일시", "용량(mg)", "주사 부위"]
         st.dataframe(df_wd, use_container_width=True, hide_index=True)
 
-    # 4) 주간 식단 상세 로그
     if w_meals:
         st.markdown("##### 🍽️ 주간 식단 상세 로그")
         df_show = pd.DataFrame(w_meals)[["timestamp", "meal_type", "foods", "calories", "protein", "carbs", "fat", "gi_burden"]]
         df_show.columns = ["일시", "구분", "음식/영양제", "칼로리", "단백질(g)", "탄수(g)", "지방(g)", "위장부담"]
         st.dataframe(df_show, use_container_width=True, hide_index=True)
 
-    # 5) 주간 인바디 & 컨디션 로그
     if w_ibs:
         st.markdown("##### ⚖️ 주간 인바디 측정 기록")
         df_wib = pd.DataFrame(w_ibs)[["timestamp", "weight_kg", "muscle_kg", "fat_kg", "fat_pct"]]
@@ -1091,7 +1165,6 @@ with tab_weekly:
         df_wc.columns = ["날짜", "증상", "컨디션(1~5)", "메모"]
         st.dataframe(df_wc, use_container_width=True, hide_index=True)
 
-    # 6) 주간 AI 정밀 진단
     report_quota_key = f"ai_report_cnt_{date.today().strftime('%Y-%m-%d')}"
     st.session_state.setdefault(report_quota_key, 0)
     weekly_cache_key = f"weekly_report_{selected_week}"
@@ -1106,6 +1179,7 @@ with tab_weekly:
                 payload = {
                     "week": selected_week,
                     "dose_mg": current_dose_mg,
+                    "goals": saved_goals_valid,
                     "doses": w_doses,
                     "avg_kcal": avg_kcal,
                     "avg_protein_g": avg_prot,
@@ -1137,8 +1211,9 @@ with tab_weekly:
             st.write(f"{idx_p}. {act}")
         render_curation_card(rep.get("recommended_category", "WPI_PROTEIN"))
 
+
 # ------------------------------------------
-# TAB 3: 월간 전체 모니터링 & 진료 브리핑
+# TAB 3: 월간 전체 모니터링 & 진료 브리핑 (전체 차트/테이블 복원)
 # ------------------------------------------
 with tab_monthly:
     all_months = sorted(
@@ -1158,7 +1233,6 @@ with tab_monthly:
     m_doses = [r for r in dose_records if str(r.get("dose_datetime", "")).startswith(selected_month)]
     m_conds = [r for r in cond_records if str(r.get("date", "")).startswith(selected_month)]
 
-    # 월간 영양/수분 평균 지표
     if m_meals:
         df_mm = pd.DataFrame(m_meals)
         df_mm["calories"] = pd.to_numeric(df_mm["calories"], errors="coerce").fillna(0)
@@ -1233,7 +1307,7 @@ with tab_monthly:
         st.info(f"{selected_month}월에 등록된 인바디 기록이 없습니다. 오늘 탭에서 인바디 결과지를 업로드해 보세요.")
 
     if not m_daily_meal.empty:
-        st.markdown("##### 📊 월간 일별 섭취 열량 & 단백질 추이")
+        st.markdown("##### 📊 월간 일별 섭취 열량 추이")
         m_line = (
             alt.Chart(m_daily_meal)
             .mark_area(line={"color": "#0D9488", "width": 2}, color="rgba(13, 148, 136, 0.2)")
@@ -1263,6 +1337,7 @@ with tab_monthly:
                 m_payload = {
                     "month": selected_month,
                     "current_dose_mg": current_dose_mg,
+                    "goals": saved_goals_valid,
                     "dose_history": m_doses,
                     "inbody_history": m_ibs,
                     "avg_kcal": m_avg_kcal,
@@ -1292,20 +1367,8 @@ with tab_monthly:
         for idx_m, act in enumerate(m_rep["next_action_plan"], 1):
             st.write(f"{idx_m}. {act}")
         render_curation_card(m_rep.get("recommended_category", "WPI_PROTEIN"))
-        
+
 # ==========================================
 # 8. 하단 공통 의료 면책 및 제휴 안내 문구
 # ==========================================
-st.divider()
-st.markdown(
-    """
-<div style="background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px;
-            padding:0.95rem 1.1rem; font-size:0.78rem; color:#64748B; line-height:1.55;">
-    ⚠️ <strong>의료 및 건강 관리 유의사항</strong><br>
-    • 본 서비스(케어자로)에서 제공하는 체내 약물 잔존량 추정치, 영양 분석 및 AI 코칭은 일반적인 약동학(반감기) 모델과 입력 데이터를 기반으로 한 <strong>자기관리 참고용 정보</strong>이며, 의사의 전문적인 의학적 진단·처방·투약 지시를 대체하지 않습니다.<br>
-    • 심한 구토, 지속적인 복통, 탈수, 저혈당 의심 증상 등 이상 반응이 나타날 경우 즉시 투약을 중단하고 담당 전문의와 상담하시기 바랍니다.<br>
-    • 추천 제품 링크를 통한 구매 시 서비스 운영자에게 소정의 제휴 수수료가 지급될 수 있으나, 구매자에게 추가 비용은 발생하지 않습니다.
-</div>
-""",
-    unsafe_allow_html=True,
-)
+render_footer_disclaimer()
