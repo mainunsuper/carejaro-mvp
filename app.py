@@ -753,6 +753,23 @@ with tab_today:
     # 4) 식단 / 인바디 통합 사진 업로드
     st.subheader("📸 식단 또는 인바디 캡처 한 컷 올리기")
     uploaded_file = st.file_uploader("음식 사진이나 인바디 앱 결과 캡처 화면을 선택하세요 (AI가 자동 구분)", type=["jpg", "jpeg", "png"])
+
+    portion_multiplier = st.radio(
+        "섭취량 보정 (식단 사진일 때만 적용됩니다)",
+        options=[0.5, 0.7, 1.0, 1.3],
+        format_func=lambda x: f"절반 (0.5x)" if x == 0.5 else (f"적게 (0.7x)" if x == 0.7 else (f"1인분 (1.0x)" if x == 1.0 else "많이 (1.3x)")),
+        index=2,
+        horizontal=True
+    )
+    
+    if uploaded_file is not None:
+        image = Image.open(uploaded_file)
+        st.image(image, caption="업로드된 이미지", use_container_width=True)
+        
+        if st.button("🔍 AI 자동 판별 · 분석 및 기록 저장", type="primary", use_container_width=True):
+            # ... (기존 이미지 분석 및 저장 코드 그대로 유지) ...
+    
+    # 5) 사진이 없을 때 텍스트 한 줄 입력 (사진 업로드 블록 아래로 이동)
     st.markdown("##### ✍️ 사진이 없을 땐 텍스트 한 줄로 바로 기록")
     with st.form("text_meal_form", clear_on_submit=True):
         tc1, tc2 = st.columns([3, 1])
@@ -803,14 +820,6 @@ with tab_today:
                     st.rerun()
                 except Exception as e:
                     st.error(f"텍스트 식단 분석 중 오류 발생: {e}")
-
-    portion_multiplier = st.radio(
-        "섭취량 보정 (식단 사진일 때만 적용됩니다)",
-        options=[0.5, 0.7, 1.0, 1.3],
-        format_func=lambda x: f"절반 (0.5x)" if x == 0.5 else (f"적게 (0.7x)" if x == 0.7 else (f"1인분 (1.0x)" if x == 1.0 else "많이 (1.3x)")),
-        index=2,
-        horizontal=True
-    )
     clear_sheet_cache()
 
     if uploaded_file is not None:
