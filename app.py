@@ -845,14 +845,16 @@ with tab_today:
     portion_ratio = st.slider("실제 섭취량 비율 (남겼을 때 조절)", min_value=10, max_value=150, value=100, step=10, format="%d%%")
 
     uploaded_file = st.file_uploader("음식 사진, 영양제 라벨 또는 인바디/체중계 화면 업로드", type=["jpg", "jpeg", "png", "webp"])
-    if uploaded_file is not None:
-        img = Image.open(uploaded_file)
+        if uploaded_file is not None:
+        img = Image.open(uploaded_file).convert("RGB")
         st.image(img, caption="업로드된 이미지", use_container_width=True)
         if st.button("🔍 AI 자동 판별 · 분석 및 기록 저장", key="btn_photo_ai", type="primary", use_container_width=True):
             if not can_ai:
                 st.error(f"일일 AI 분석 한도({DAILY_MEAL_AI_LIMIT}회)를 모두 사용하셨습니다. 내일 다시 이용해 주세요.")
             else:
                 with st.spinner("이미지 유형을 판별하고 맞춤 데이터를 분석 중입니다..."):
+                    ai_img = img.copy()
+                    ai_img.thumbnail((1024, 1024))
                     img_prompt = f"""
                     당신은 GLP-1 비만치료제(마운자로 {current_dose_mg}mg, 투약 {days_elapsed}일 차) 투약자를 전담하는 영양·체성분 AI 코치입니다.
                     사용자 중점 관리 목표: {', '.join(saved_goals_valid)}
@@ -865,7 +867,7 @@ with tab_today:
                     2. 인바디/체성분 결과지 화면이면 `image_type`을 `'INBODY'`로 설정하고 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%)을 정확히 추출한 뒤 근손실 여부를 평가하세요.
                     """
                     try:
-                        resp = call_gemini_safe(client, [img, img_prompt], UnifiedAnalysisResult, temperature=0.2)
+                        resp = call_gemini_safe(client, [ai_img, img_prompt], UnifiedAnalysisResult, temperature=0.2)
                         res = UnifiedAnalysisResult.model_validate_json(resp.text)
                         now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
