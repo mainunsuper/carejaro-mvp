@@ -563,7 +563,15 @@ if pd.isna(last_dose_dt):
 hours_elapsed = max(0.0, (datetime.now() - last_dose_dt.to_pydatetime()).total_seconds() / 3600.0)
 days_elapsed = int(hours_elapsed // 24) + 1
 remaining_mg = estimate_tirzepatide_remaining(current_dose_mg, hours_elapsed)
-total_doses_count = max(1, len(dose_records))
+raw_dc = user_cfg.get("dose_count")
+if not raw_dc and len(user_cfg) > 8:
+    raw_dc = list(user_cfg.values())[8]
+try:
+    base_dose_count = max(1, int(float(str(raw_dc).strip())))
+except (ValueError, TypeError):
+    base_dose_count = 1
+
+total_doses_count = base_dose_count + max(0, len(dose_records) - 1) if dose_records else base_dose_count
 current_week_label = get_week_label(date.today())
 
 latest_weight = 75.0
