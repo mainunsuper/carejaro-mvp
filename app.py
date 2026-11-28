@@ -620,14 +620,28 @@ except (ValueError, TypeError):
 total_doses_count = max(1, base_dose_count + len(dose_records))
 current_week_label = get_week_label(now_kst().date())
 
-latest_weight = 75.0
+# 1. 가장 최근 인바디 체중 정확히 추출 (시트 컬럼명 무관 대응)
+latest_weight_kg = 75.0
 if ib_records:
-    w_vals = pd.to_numeric([r.get("weight_kg", 0) for r in ib_records], errors="coerce")
-    valid_w = [v for v in w_vals if pd.notna(v) and v > 0]
-    if valid_w:
-        latest_weight = float(valid_w[-1])
+    last_ib = ib_records[-1]
+    for w_key in ["weight_kg", "weight", "체중", "체중(kg)"]:
+        if last_ib.get(w_key) not in (None, ""):
+            try:
+                w_val = float(str(last_ib[w_key]).strip())
+                if w_val > 0:
+                    latest_weight_kg = w_val
+                    break
+            except ValueError:
+                pass
 
-target_protein_g = round(latest_weight * 1.4)
+# 2. 중점 관리 목표 키워드 포함 여부로 단백질 계수 결정 (부분 일치 방식)
+goals_joined = " ".join(saved_goals_valid)
+if ("근손실" in goals_joined) or ("운동" in goals_joined) or ("근육" in goals_joined):
+    protein_factor = 1.6
+else:
+    protein_factor = 1.2
+
+target_protein_g = round(latest_weight_kg * protein_factor, 1)
 target_water_ml = round(latest_weight * 32 / 100) * 100
 
 with st.sidebar:
