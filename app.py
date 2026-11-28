@@ -176,7 +176,14 @@ CURATION_CATALOG = {
 st.title("💉 케어자로")
 st.caption("식단·인바디·수분까지 한 번에 관리하는 GLP-1 맞춤 코치")
 
-user_id = st.sidebar.text_input("사용자 코드 (닉네임)", value="SGH_01")
+user_id = st.sidebar.text_input("나만의 닉네임 코드 (필수 입력)",
+    value="",
+    placeholder="예: 다이어터01 (실명·전화번호 금지)"
+)
+if not user_id.strip():
+    st.info("👈 좌측 상단 `>` 버튼을 눌러 **나만의 닉네임 코드**(예: `다이어터01`)를 먼저 입력해 주세요. 입력한 코드로 내 기록만 따로 저장됩니다.")
+    st.stop()
+    
 if sheet_error:
     st.sidebar.warning(f"DB 미연동 모드: {sheet_error}")
 
@@ -583,3 +590,11 @@ with tab_monthly:
         st.bar_chart(chart_water)
     else:
         st.info(f"{selected_month}월에 기록된 수분 섭취 데이터가 아직 없습니다.")
+
+st.divider()
+st.caption(
+    "⚠️ **면책 및 개인정보 안내:** 본 서비스(케어자로)는 식단, 수분 및 체성분 기록을 돕는 자가 관리 보조 도구이며, "
+    "의학적 진단·처방이나 전문의약품의 투약 용량 결정을 대신하지 않습니다. 투약 및 부작용 관련 사항은 반드시 담당 의사와 상의하세요. "
+    "개인정보 보호를 위해 실명이나 연락처 대신 임의의 닉네임 코드를 사용해 주세요.\n\n"
+    "© 2026 Carejaro. All rights reserved."
+)
