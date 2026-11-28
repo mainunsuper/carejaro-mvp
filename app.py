@@ -305,26 +305,33 @@ def clear_sheet_cache():
 
 
 def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
-    models_to_try = ["gemini-3.8-flash"]
+    models_to_try = [
+        "gemini-3.8-flash",
+        "gemini-3.8-flash",  # 503 일시 폭주 시 1.5초 대기 후 동일 빠른 모델 1회 재시도
+        "gemini-3.8-pro",    # 계속 혼잡할 경우 상위 Pro 모델로 자동 우회
+    ]
     last_err = None
     for idx, model_name in enumerate(models_to_try):
         try:
+            cfg_kwargs = {
+                "response_mime_type": "application/json",
+                "response_schema": schema,
+                "temperature": temperature,
+                "max_output_tokens": 500,
+            }
+            if "flash" in model_name:
+                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+
             return client.models.generate_content(
                 model=model_name,
                 contents=contents,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=schema,
-                    temperature=temperature,
-                    max_output_tokens=500,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
-                ),
+                config=types.GenerateContentConfig(**cfg_kwargs),
             )
         except Exception as e:
             last_err = e
             err_msg = str(e)
-            if "503" in err_msg or "UNAVAILABLE" in err_msg or "429" in err_msg or "404" in err_msg:
-                time.sleep(0.5 * (idx + 1))
+            if any(code in err_msg for code in ["503", "UNAVAILABLE", "429", "404", "500"]):
+                time.sleep(1.5 * (idx + 1))
                 continue
             raise e
     raise last_err
