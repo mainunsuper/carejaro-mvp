@@ -1,6 +1,6 @@
 import os
 import json
-from datetime import datetime, date, timedelta
+from datetime import datetime, date
 import pandas as pd
 import streamlit as st
 from PIL import Image
@@ -29,12 +29,12 @@ if not api_key:
 
 client = genai.Client(api_key=api_key)
 
-# 3. Google Sheets 연결 및 탭 자동 초기화 함수 (meal_logs, inbody_logs, water_logs)
+# 3. Google Sheets 연결 및 4개 탭 자동 초기화 (meal_logs, inbody_logs, water_logs, user_settings)
 @st.cache_resource
 def get_gsheet_worksheets():
     try:
         if "gcp_service_account" not in st.secrets or "SHEET_ID" not in st.secrets:
-            return None, None, None, "Secrets에 gcp_service_account 또는 SHEET_ID가 등록되지 않았습니다."
+            return None, None, None, None, "Secrets에 gcp_service_account 또는 SHEET_ID가 등록되지 않았습니다."
         scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"]
         creds = Credentials.from_service_account_info(dict(st.secrets["gcp_service_account"]), scopes=scopes)
         gc = gspread.authorize(creds)
@@ -70,12 +70,40 @@ def get_gsheet_worksheets():
             water_ws = sh.add_worksheet(title="water_logs", rows=1000, cols=6)
         if not water_ws.row_values(1):
             water_ws.append_row(["timestamp", "user_id", "amount_ml", "week_label"])
-            
-        return meal_ws, inbody_ws, water_ws, None
-    except Exception as e:
-        return None, None, None, str(e)
 
-meal_ws, inbody_ws, water_ws, sheet_error = get_gsheet_worksheets()
+        # user_settings 탭 (투약일·용량·유지주차 영구 저장용)
+        try:
+            settings_ws = sh.worksheet("user_settings")
+        except gspread.WorksheetNotFound:
+            settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=6)
+        if not settings_ws.row_values(1):
+            settings_ws.append_row(["user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at"])
+            
+        return meal_ws, inbody_ws, water_ws, settings_ws, None
+    except Exception as e:
+        return None, None, None, None, str(e)
+
+meal_ws, inbody_ws, water_ws, settings_ws, sheet_error = get_gsheet_worksheets()
+
+# 사용자 투약 설정 저장/업데이트 함수
+def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int):
+    if ws is None:
+        return
+    try:
+        records = ws.get_all_records()
+        row_idx = None
+        for idx, r in enumerate(records, start=2):
+            if str(r.get("user_id")) == uid:
+                row_idx = idx
+                break
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        date_str = l_date.strftime("%Y-%m-%d")
+        if row_idx:
+            ws.update(f"A{row_idx}:E{row_idx}", [[uid, d_mg, date_str, w_used, now_str]])
+        else:
+            ws.append_row([uid, d_mg, date_str, w_used, now_str])
+    except Exception as e:
+        st.error(f"투약 설정 저장 중 오류 발생: {e}")
 
 # 날짜 기준 주차 라벨 생성 함수 (예: "2026-11 4주차")
 def get_week_label(dt_obj: date) -> str:
@@ -170,24 +198,49 @@ if water_ws is not None:
     except Exception:
         pass
 
+# 저장된 사용자 투약 설정 로드 (없으면 기본값 적용)
+saved_dose_mg = 5.0
+saved_dose_date = date.today()
+saved_weeks_used = 4
+if settings_ws is not None:
+    try:
+        s_records = settings_ws.get_all_records()
+        user_s = [r for r in s_records if str(r.get("user_id")) == user_id]
+        if user_s:
+            saved_dose_mg = float(user_s[-1].get("dose_mg", 5.0))
+            saved_weeks_used = int(user_s[-1].get("weeks_used", 4))
+            d_str = str(user_s[-1].get("last_dose_date", ""))
+            if len(d_str) >= 10:
+                saved_dose_date = datetime.strptime(d_str[:10], "%Y-%m-%d").date()
+    except Exception:
+        pass
+
 # 최신 체중 및 이전 골격근량 추출
 latest_weight = float(ib_records[-1]["weight_kg"]) if ib_records else 82.0
 prev_muscle = float(ib_records[-1]["skeletal_muscle_kg"]) if (ib_records and float(ib_records[-1].get("skeletal_muscle_kg", 0)) > 0) else None
 
-with st.expander("⚙️ 내 투약 및 목표 설정", expanded=False):
+dose_options = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
+default_dose_idx = dose_options.index(saved_dose_mg) if saved_dose_mg in dose_options else 1
+
+with st.expander("⚙️ 내 투약 및 목표 설정 (자동 저장됨)", expanded=False):
     col1, col2 = st.columns(2)
     with col1:
         current_weight = st.number_input("현재 체중 (kg) · 인바디 자동연동", min_value=40.0, max_value=200.0, value=latest_weight, step=0.1)
-        dose_mg = st.selectbox("현재 투약 용량 (mg)", [2.5, 5.0, 7.5, 10.0, 12.5, 15.0], index=1)
+        dose_mg = st.selectbox("현재 투약 용량 (mg)", dose_options, index=default_dose_idx)
     with col2:
-        last_dose_date = st.date_input("최근 주사일", value=date.today())
-        weeks_used = st.number_input("해당 용량 유지 주차", min_value=1, max_value=52, value=4)
+        last_dose_date = st.date_input("최근 주사일", value=saved_dose_date)
+        weeks_used = st.number_input("해당 용량 유지 주차", min_value=1, max_value=52, value=saved_weeks_used)
+        
+    if st.button("💾 투약 설정 저장하기", use_container_width=True):
+        save_user_settings(settings_ws, user_id, dose_mg, last_dose_date, weeks_used)
+        st.toast("✅ 투약 설정이 구글 시트에 영구 저장되었습니다!")
+        st.rerun()
 
 # 탄·단·지 및 수분 일일 권장 목표 계산
-target_protein = round(current_weight * 1.5)   # 근손실 방어 (체중 x 1.5g)
-target_carbs = round(current_weight * 1.5)     # 저탄수 에너지 방어 (체중 x 1.5g)
-target_fat = round(current_weight * 0.6)       # 위장 지연 방지 상한 (체중 x 0.6g)
-target_water = int(round(current_weight * 30)) # 탈수·변비 예방 (체중 x 30ml)
+target_protein = round(current_weight * 1.5)
+target_carbs = round(current_weight * 1.5)
+target_fat = round(current_weight * 0.6)
+target_water = int(round(current_weight * 30))
 
 days_elapsed = max(0, (date.today() - last_dose_date).days)
 active_mg, phase_title, phase_guide = calculate_active_level(dose_mg, days_elapsed, weeks_used)
@@ -200,7 +253,18 @@ tab_today, tab_weekly, tab_monthly = st.tabs(["📸 오늘 기록 & 분석", "�
 # TAB 1: 오늘 기록 & 분석
 # ==========================================
 with tab_today:
-    st.subheader(f"📊 투약 {days_elapsed}일 차 ({current_week_label}) | 체내 잔존: {active_mg}mg")
+    top_bar1, top_bar2 = st.columns([2.2, 1])
+    with top_bar1:
+        st.subheader(f"📊 투약 {days_elapsed}일 차 ({dose_mg}mg · {weeks_used}주차)")
+    with top_bar2:
+        if st.button("💉 오늘 주사 맞음", use_container_width=True, help="클릭 시 최근 주사일을 오늘로 변경하고 유지 주차를 +1주 자동 업데이트합니다."):
+            added_weeks = max(1, round(days_elapsed / 7)) if days_elapsed >= 5 else 0
+            new_weeks = weeks_used + added_weeks
+            save_user_settings(settings_ws, user_id, dose_mg, date.today(), new_weeks)
+            st.toast(f"💉 오늘({date.today()}) 투약 기록 완료! ({new_weeks}주차 반영)")
+            st.rerun()
+
+    st.caption(f"현재 추정 체내 약물 잔존량: **{active_mg}mg** | 기준 주차: {current_week_label}")
     st.info(f"**{phase_title}**\n\n{phase_guide}")
 
     # 오늘 누적 탄·단·지·칼로리·수분 집계
@@ -386,7 +450,6 @@ with tab_today:
 with tab_weekly:
     st.subheader("🗓️ 1주별 기록 모아보기")
     
-    # 기록에 존재하는 모든 주차 목록 추출 (없으면 현재 주차 기본 포함)
     all_weeks = set([current_week_label])
     for r in meal_records + ib_records + water_records:
         wl = r.get("week_label")
@@ -416,7 +479,6 @@ with tab_weekly:
     w_inbody = [r for r in ib_records if match_week(r)]
     w_water = [r for r in water_records if match_week(r)]
 
-    # 해당 주차 요약 지표
     wk_pro = round(sum(float(r.get("protein_g", 0)) for r in w_meals), 1)
     wk_carb = round(sum(float(r.get("carbs_g", 0)) for r in w_meals), 1)
     wk_fat = round(sum(float(r.get("fat_g", 0)) for r in w_meals), 1)
@@ -450,7 +512,6 @@ with tab_weekly:
 with tab_monthly:
     st.subheader("📅 월간 전체 상태 모니터링")
     
-    # 기록이 있는 월(YYYY-MM) 목록 추출
     all_months = set([datetime.now().strftime("%Y-%m")])
     for r in meal_records + ib_records + water_records:
         ts = str(r.get("timestamp", ""))
