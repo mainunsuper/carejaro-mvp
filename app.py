@@ -3,7 +3,12 @@ import time
 import hashlib
 import hmac
 import base64
-from datetime import datetime, date
+from datetime import datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))
+
+def now_kst() -> datetime:
+    return datetime.now(KST).replace(tzinfo=None)
 from typing import List
 
 import altair as alt
@@ -373,7 +378,7 @@ def get_next_site(current_site: str) -> str:
 
 
 def check_daily_ai_quota(meals: List[dict], inbodies: List[dict]) -> tuple[bool, int]:
-    today_prefix = datetime.now().strftime("%Y-%m-%d")
+    today_prefix = now_kst().strftime("%Y-%m-%d")
     meal_cnt = sum(1 for r in meals if str(r.get("timestamp", "")).startswith(today_prefix))
     ib_cnt = sum(1 for r in inbodies if str(r.get("timestamp", "")).startswith(today_prefix))
     used = meal_cnt + ib_cnt
@@ -531,7 +536,7 @@ if not st.session_state.logged_in_user:
                     if any(str(u.get("user_id") or list(u.values())[0]).strip() == uid_clean for u in users):
                         st.error("이미 사용 중인 닉네임 코드입니다.")
                     else:
-                        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        now_str = now_kst().strftime("%Y-%m-%d %H:%M:%S")
                         dose_dt_init = f"{init_date.strftime('%Y-%m-%d')} 09:00"
                         ws_map["user_settings"].append_row([
                             uid_clean,
@@ -590,7 +595,7 @@ try:
 except ValueError:
     current_height_cm = 170.0
 
-saved_last_dose_str = str(user_cfg.get("last_dose_date") or datetime.now().strftime("%Y-%m-%d 09:00"))
+saved_last_dose_str = str(user_cfg.get("last_dose_date") or now_kst().strftime("%Y-%m-%d 09:00"))
 last_site = str(user_cfg.get("injection_site") or INJECTION_SITES[0])
 saved_goals_raw = [g.strip() for g in str(user_cfg.get("focus_goals") or "").split(",") if g.strip()]
 saved_goals_valid = [g for g in saved_goals_raw if g in MANAGEMENT_GOALS]
@@ -599,7 +604,7 @@ last_dose_dt = pd.to_datetime(saved_last_dose_str, errors="coerce")
 if pd.isna(last_dose_dt):
     last_dose_dt = pd.Timestamp.now()
 
-hours_elapsed = max(0.0, (datetime.now() - last_dose_dt.to_pydatetime()).total_seconds() / 3600.0)
+hours_elapsed = max(0.0, (now_kst() - last_dose_dt.to_pydatetime()).total_seconds() / 3600.0)
 days_elapsed = int(hours_elapsed // 24) + 1
 remaining_mg = estimate_tirzepatide_remaining(current_dose_mg, hours_elapsed)
 raw_dc = user_cfg.get("dose_count")
@@ -653,7 +658,7 @@ with st.sidebar:
             )
             save_profile_btn = st.form_submit_button("정보 수정 저장", type="primary", use_container_width=True)
             if save_profile_btn:
-                now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
                 orig_time = saved_last_dose_str.split(" ")[1] if " " in saved_last_dose_str else "09:00"
                 new_dose_dt_str = f"{edit_date.strftime('%Y-%m-%d')} {orig_time}"
                 all_rows = ws_map["user_settings"].get_all_values()
@@ -823,13 +828,13 @@ with tab_today:
             new_dose_mg = st.selectbox("투약 용량 (mg) · 증량/감량 선택", dose_opts, index=def_idx)
             new_dose_date = st.date_input("투약 날짜", value=date.today())
         with dc2:
-            new_dose_time = st.time_input("투약 시간", value=datetime.now().time())
+            new_dose_time = st.time_input("투약 시간", value=now_kst().time())
             site_idx = INJECTION_SITES.index(rec_next_site) if rec_next_site in INJECTION_SITES else 0
             new_site = st.selectbox("주사 부위", INJECTION_SITES, index=site_idx)
 
         if st.button("💉 주사 기록 저장", key="btn_save_dose", type="primary", use_container_width=True):
             dose_dt_str = f"{new_dose_date.strftime('%Y-%m-%d')} {new_dose_time.strftime('%H:%M')}"
-            now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
             ws_map["dose_logs"].append_row([
                 now_ts, user_id, str(new_dose_mg), dose_dt_str, new_site, current_week_label
             ])
@@ -870,7 +875,7 @@ with tab_today:
     for col, ml_val in zip([wc1, wc2, wc3], [250, 500, 1000]):
         if col.button(f"+{ml_val}ml 추가", key=f"water_{ml_val}", use_container_width=True):
             ws_map["water_logs"].append_row([
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                now_kst().strftime("%Y-%m-%d %H:%M:%S"),
                 user_id,
                 str(ml_val),
                 current_week_label,
@@ -910,7 +915,7 @@ with tab_today:
                     try:
                         resp = call_gemini_safe(client, [ai_img, img_prompt], UnifiedAnalysisResult, temperature=0.2)
                         res = UnifiedAnalysisResult.model_validate_json(resp.text)
-                        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
 
                         if res.image_type == "INVALID":
                             st.warning(res.coaching_feedback)
@@ -1014,7 +1019,7 @@ with tab_today:
                     if res.image_type == "INVALID":
                         st.warning(res.coaching_feedback)
                     else:
-                        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                        now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
                         foods_str = ", ".join(res.foods_detected) if res.foods_detected else meal_text_input.strip()
                         ws_map["meal_logs"].append_row([
                             now_ts,
@@ -1076,7 +1081,7 @@ with tab_today:
         energy_lvl = st.slider("오늘 전반적 컨디션 점수 (1: 매우 힘듦 ~ 5: 최상)", 1, 5, default_energy)
         cond_memo = st.text_input("특이사항 메모", value=default_memo, placeholder="예: 아침 공복에 물 마시니 속이 편해짐")
         if st.form_submit_button("컨디션 저장", use_container_width=True):
-            now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
             syms_str = ", ".join(syms)
             rows = ws_map["condition_logs"].get_all_values()
             updated = False
