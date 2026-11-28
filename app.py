@@ -1288,7 +1288,8 @@ with tab_monthly:
         df_w = pd.DataFrame(m_water)
         df_w["날짜"] = df_w["timestamp"].str[:10]
         df_w_daily = df_w.groupby("날짜", as_index=False)["amount_ml"].sum()
-        
+
+        df_w_daily["amount_ml"] = pd.to_numeric(df_w_daily["amount_ml"], errors="coerce").fillna(0)
         avg_water = int(df_w_daily["amount_ml"].mean())
         st.caption(f"기록일({len(df_w_daily)}일) 기준 일평균 수분 섭취량 **{avg_water} ml**")
         
