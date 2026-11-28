@@ -1,5 +1,6 @@
 import os
 import json
+import hashlib
 from datetime import datetime, date
 import pandas as pd
 import altair as alt
@@ -71,14 +72,14 @@ def get_gsheet_worksheets():
             water_ws = sh.add_worksheet(title="water_logs", rows=1000, cols=6)
         if not water_ws.row_values(1):
             water_ws.append_row(["timestamp", "user_id", "amount_ml", "week_label"])
-
-        # user_settings 탭
+            
+        # user_settings 탭 (비밀번호 해시 포함)
         try:
             settings_ws = sh.worksheet("user_settings")
         except gspread.WorksheetNotFound:
-            settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=6)
+            settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=7)
         if not settings_ws.row_values(1):
-            settings_ws.append_row(["user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at"])
+            settings_ws.append_row(["user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at", "password_hash"])
 
         # injection_logs 탭
         try:
@@ -97,22 +98,28 @@ def get_gsheet_worksheets():
 meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, sheet_error = get_gsheet_worksheets()
 
 # 사용자 투약 설정 저장/업데이트 함수
-def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int):
+def hash_pw(pw: str) -> str:
+    return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
+
+def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_hash: str = ""):
     if ws is None:
         return
     try:
         records = ws.get_all_records()
         row_idx = None
+        existing_hash = ""
         for idx, r in enumerate(records, start=2):
             if str(r.get("user_id")) == uid:
                 row_idx = idx
+                existing_hash = str(r.get("password_hash", ""))
                 break
+        final_hash = pw_hash if pw_hash else existing_hash
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         date_str = l_date.strftime("%Y-%m-%d")
         if row_idx:
-            ws.update(f"A{row_idx}:E{row_idx}", [[uid, d_mg, date_str, w_used, now_str]])
+            ws.update(f"A{row_idx}:F{row_idx}", [[uid, d_mg, date_str, w_used, now_str, final_hash]])
         else:
-            ws.append_row([uid, d_mg, date_str, w_used, now_str])
+            ws.append_row([uid, d_mg, date_str, w_used, now_str, final_hash])
     except Exception as e:
         st.error(f"투약 설정 저장 중 오류 발생: {e}")
 
