@@ -1,5 +1,6 @@
-import os
-import json
+import pandas as pd
+import altair as alt
+import streamlit as st
 from datetime import datetime, date
 import pandas as pd
 import streamlit as st
@@ -60,7 +61,7 @@ def get_gsheet_worksheets():
         if not inbody_ws.row_values(1):
             inbody_ws.append_row([
                 "timestamp", "user_id", "weight_kg", "skeletal_muscle_kg",
-                "body_fat_kg", "body_fat_pct", "bmr_kcal", "coaching_feedback", "week_label"
+                "body_fat_kg", "body_fat_pct", "bmr_kcal", "coaching_feedback", "week_label", "bmi"
             ])
 
         # water_logs 탭
@@ -150,11 +151,15 @@ class UnifiedAnalysisResult(BaseModel):
     carbs_g: float = Field(description="MEAL인 경우 추정 탄수화물 (g), INBODY면 0.0")
     fat_g: float = Field(description="MEAL인 경우 추정 지방 (g), INBODY면 0.0")
     gi_burden: str = Field(description="MEAL인 경우 위장 부담도: 낮음, 보통, 높음 중 택1, INBODY면 '낮음'")
+    
+    # 인바디 분석용 필드
     weight_kg: float = Field(description="INBODY인 경우 추출된 체중 (kg), MEAL이면 0.0")
     skeletal_muscle_kg: float = Field(description="INBODY인 경우 추출된 골격근량 (kg), MEAL이면 0.0")
     body_fat_kg: float = Field(description="INBODY인 경우 추출된 체지방량 (kg), MEAL이면 0.0")
     body_fat_pct: float = Field(description="INBODY인 경우 추출된 체지방률 (%), MEAL이면 0.0")
+    bmi: float = Field(description="INBODY인 경우 추출된 BMI (체질량지수, kg/m2, 없으면 0.0), MEAL이면 0.0")
     bmr_kcal: int = Field(description="INBODY인 경우 추출된 기초대사량 (kcal, 없으면 0), MEAL이면 0")
+    
     coaching_feedback: str = Field(description="MEAL이면 주기·부작용 맞춤 식단 피드백, INBODY면 체중 대비 골격근량 유지 평가 및 단백질 목표 제안 (2~3문장)")
     curation_category: str = Field(description="가장 필요한 솔루션 카테고리 코드: WPI_PROTEIN, FIBER_MAGNESIUM, ELECTROLYTE, MEAL_KIT 중 택1")
     curation_reason: str = Field(description="해당 카테고리를 추천하는 영양학적 이유 (1문장)")
@@ -252,6 +257,7 @@ with st.expander("⚙️ 내 투약 및 목표 설정 (자동 저장됨)", expan
     col1, col2 = st.columns(2)
     with col1:
         current_weight = st.number_input("현재 체중 (kg) · 인바디 자동연동", min_value=40.0, max_value=200.0, value=latest_weight, step=0.1)
+        height_cm = st.number_input("신장 (cm) · BMI 계산용", min_value=130.0, max_value=220.0, value=175.0, step=0.5)
         dose_mg = st.selectbox("현재 투약 용량 (mg)", dose_options, index=default_dose_idx)
     with col2:
         last_dose_date = st.date_input("최근 주사일", value=saved_dose_date)
@@ -412,14 +418,15 @@ with tab_today:
                 w_kg = float(result.get("weight_kg", 0.0))
                 bf_kg = float(result.get("body_fat_kg", 0.0))
                 bf_pct = float(result.get("body_fat_pct", 0.0))
+                bmi_val = float(result.get("bmi", 0.0))
                 
                 if w_kg > 0:
-                    # 체지방량만 있고 체지방률이 없는 경우 -> 체지방률 자동 계산
                     if bf_kg > 0 and bf_pct <= 0:
                         result["body_fat_pct"] = round((bf_kg / w_kg) * 100, 1)
-                    # 체지방률만 있고 체지방량이 없는 경우 -> 체지방량 자동 계산
                     elif bf_pct > 0 and bf_kg <= 0:
                         result["body_fat_kg"] = round(w_kg * (bf_pct / 100), 1)
+                    if bmi_val <= 0 and height_cm > 0:
+                        result["bmi"] = round(w_kg / ((height_cm / 100) ** 2), 1)
                 
                 now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 
@@ -643,43 +650,68 @@ with tab_monthly:
     m_inbody = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
     m_water = [r for r in water_records if str(r.get("timestamp", "")).startswith(selected_month)]
 
-    # 1) 월간 체중 · 골격근량 · 체지방량 · 체지방률 변화 추이
+# 1) 월간 체중 · 골격근량 · 체지방량 & 체지방률 · BMI 변화 추이
     st.markdown("#### 📉 월간 체중 · 골격근량 · 체지방 변화 추이")
     if m_inbody:
         df_ib = pd.DataFrame(m_inbody)
         df_ib["날짜"] = df_ib["timestamp"].str[:10]
         
-        # 체지방률(%) 컬럼이 비어있거나 문자열일 경우 숫자형 변환 및 자동 보정
-        for col in ["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct"]:
+        for col in ["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct", "bmi"]:
             df_ib[col] = pd.to_numeric(df_ib.get(col, 0), errors="coerce").fillna(0.0)
             
-        mask_calc_pct = (df_ib["weight_kg"] > 0) & (df_ib["body_fat_kg"] > 0) & (df_ib["body_fat_pct"] <= 0)
-        df_ib.loc[mask_calc_pct, "body_fat_pct"] = (df_ib.loc[mask_calc_pct, "body_fat_kg"] / df_ib.loc[mask_calc_pct, "weight_kg"] * 100).round(1)
+        # 누락된 체지방률 및 BMI 자동 소급 계산
+        mask_pct = (df_ib["weight_kg"] > 0) & (df_ib["body_fat_kg"] > 0) & (df_ib["body_fat_pct"] <= 0)
+        df_ib.loc[mask_pct, "body_fat_pct"] = (df_ib.loc[mask_pct, "body_fat_kg"] / df_ib.loc[mask_pct, "weight_kg"] * 100).round(1)
         
-        df_ib_grouped = df_ib.groupby("날짜", as_index=False)[["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct"]].last()
+        mask_bmi = (df_ib["weight_kg"] > 0) & (df_ib["bmi"] <= 0) & (height_cm > 0)
+        df_ib.loc[mask_bmi, "bmi"] = (df_ib.loc[mask_bmi, "weight_kg"] / ((height_cm / 100) ** 2)).round(1)
         
-        first_w = df_ib_grouped["weight_kg"].iloc[0]
-        last_w = df_ib_grouped["weight_kg"].iloc[-1]
-        first_m = df_ib_grouped["skeletal_muscle_kg"].iloc[0]
-        last_m = df_ib_grouped["skeletal_muscle_kg"].iloc[-1]
-        first_pct = df_ib_grouped["body_fat_pct"].iloc[0]
-        last_pct = df_ib_grouped["body_fat_pct"].iloc[-1]
+        df_ib_grouped = df_ib.groupby("날짜", as_index=False)[["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct", "bmi"]].last()
         
-        mc1, mc2, mc3 = st.columns(3)
-        mc1.metric("월간 체중 변화", f"{last_w} kg", delta=f"{round(last_w - first_w, 1)} kg", delta_color="inverse")
-        mc2.metric("월간 골격근량 변화", f"{last_m} kg", delta=f"{round(last_m - first_m, 1)} kg")
-        mc3.metric("월간 체지방률 변화", f"{last_pct} %", delta=f"{round(last_pct - first_pct, 1)} %", delta_color="inverse")
+        first_w, last_w = df_ib_grouped["weight_kg"].iloc[0], df_ib_grouped["weight_kg"].iloc[-1]
+        first_m, last_m = df_ib_grouped["skeletal_muscle_kg"].iloc[0], df_ib_grouped["skeletal_muscle_kg"].iloc[-1]
+        first_pct, last_pct = df_ib_grouped["body_fat_pct"].iloc[0], df_ib_grouped["body_fat_pct"].iloc[-1]
+        first_bmi, last_bmi = df_ib_grouped["bmi"].iloc[0], df_ib_grouped["bmi"].iloc[-1]
         
-        chart_ib = df_ib_grouped.set_index("날짜")[["weight_kg", "skeletal_muscle_kg", "body_fat_kg"]]
-        chart_ib.columns = ["체중(kg)", "골격근량(kg)", "체지방량(kg)"]
-        st.line_chart(chart_ib)
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        mc1.metric("체중 변화", f"{last_w} kg", delta=f"{round(last_w - first_w, 1)} kg", delta_color="inverse")
+        mc2.metric("골격근량 변화", f"{last_m} kg", delta=f"{round(last_m - first_m, 1)} kg")
+        mc3.metric("체지방률 변화", f"{last_pct} %", delta=f"{round(last_pct - first_pct, 1)} %", delta_color="inverse")
+        mc4.metric("BMI 변화", f"{last_bmi}", delta=f"{round(last_bmi - first_bmi, 1)}", delta_color="inverse")
         
-        st.caption("📊 월간 체지방률(%) 변화 추이")
-        chart_pct = df_ib_grouped.set_index("날짜")[["body_fat_pct"]]
-        chart_pct.columns = ["체지방률(%)"]
-        st.line_chart(chart_pct)
+        # 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정 (Altair)
+        order_kg = ["체중(kg)", "골격근량(kg)", "체지방량(kg)"]
+        df_kg_melt = df_ib_grouped.rename(columns={
+            "weight_kg": "체중(kg)",
+            "skeletal_muscle_kg": "골격근량(kg)",
+            "body_fat_kg": "체지방량(kg)"
+        }).melt(id_vars=["날짜"], value_vars=order_kg, var_name="항목", value_name="수치(kg)")
+        
+        chart_kg = alt.Chart(df_kg_melt).mark_line(point=True).encode(
+            x=alt.X("날짜:N", title="측정일"),
+            y=alt.Y("수치(kg):Q", title="무게 (kg)", scale=alt.Scale(zero=False)),
+            color=alt.Color("항목:N", sort=order_kg, legend=alt.Legend(title="구분", orient="top")),
+            tooltip=["날짜", "항목", "수치(kg)"]
+        ).properties(height=280)
+        st.altair_chart(chart_kg, use_container_width=True)
+        
+        # 차트 2: 체지방률(%) & BMI 추이
+        st.caption("📊 월간 체지방률(%) 및 BMI 변화 추이")
+        order_idx = ["체지방률(%)", "BMI"]
+        df_idx_melt = df_ib_grouped.rename(columns={
+            "body_fat_pct": "체지방률(%)",
+            "bmi": "BMI"
+        }).melt(id_vars=["날짜"], value_vars=order_idx, var_name="항목", value_name="수치")
+        
+        chart_idx = alt.Chart(df_idx_melt).mark_line(point=True).encode(
+            x=alt.X("날짜:N", title="측정일"),
+            y=alt.Y("수치:Q", title="수치 (% / BMI)", scale=alt.Scale(zero=False)),
+            color=alt.Color("항목:N", sort=order_idx, legend=alt.Legend(title="지표", orient="top")),
+            tooltip=["날짜", "항목", "수치"]
+        ).properties(height=240)
+        st.altair_chart(chart_idx, use_container_width=True)
     else:
-        st.info(f"{selected_month}월에 기록된 인바디 데이터가 아직 없습니다. 인바디 캡처를 1장 올리면 변화 그래프가 자동 생성됩니다.")
+        st.info(f"{selected_month}월에 기록된 인바디 데이터가 아직 없습니다.")
 
     # 2) 월간 일별 탄·단·지 섭취 추이
     st.markdown("#### 🥗 월간 일별 탄·단·지 섭취량 추이")
