@@ -571,7 +571,7 @@ try:
 except (ValueError, TypeError):
     base_dose_count = 1
 
-total_doses_count = base_dose_count + max(0, len(dose_records) - 1) if dose_records else base_dose_count
+total_doses_count = base_dose_count + len(dose_records)
 current_week_label = get_week_label(date.today())
 
 latest_weight = 75.0
@@ -633,9 +633,10 @@ with st.sidebar:
                             if "focus_goals" in h:
                                 ws_map["user_settings"].update_cell(r_idx, h.index("focus_goals") + 1, ", ".join(edit_goals))
                             if "updated_at" in h:
-                                col_dc = (h.index("dose_count") + 1) if "dose_count" in h else 9
-                                ws_map["user_settings"].update_cell(r_idx, col_dc, str(total_doses_count + 1))
+                                ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
+                            col_dc = (h.index("dose_count") + 1) if "dose_count" in h else 9
                             ws_map["user_settings"].update_cell(r_idx, col_dc, str(edit_dose_count))
+                        break
                             break
                 clear_sheet_cache()
                 st.success("프로필 정보가 수정되었습니다!")
