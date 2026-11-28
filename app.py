@@ -678,7 +678,7 @@ with tab_monthly:
         mc3.metric("체지방률 변화", f"{last_pct} %", delta=f"{round(last_pct - first_pct, 1)} %", delta_color="inverse")
         mc4.metric("BMI 변화", f"{last_bmi}", delta=f"{round(last_bmi - first_bmi, 1)}", delta_color="inverse")
         
-# 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정 (Y축 0부터 10 단위)
+        # 차트 1: 체중 -> 골격근량 -> 체지방량 순서 고정 (Y축 0부터 10 단위 라벨 전체 표시)
         order_kg = ["체중(kg)", "골격근량(kg)", "체지방량(kg)"]
         df_kg_melt = df_ib_grouped.rename(columns={
             "weight_kg": "체중(kg)",
@@ -693,14 +693,19 @@ with tab_monthly:
                 "수치(kg):Q",
                 title="무게 (kg)",
                 scale=alt.Scale(domain=[0, max_kg], nice=False),
-                axis=alt.Axis(tickMinStep=10, values=list(range(0, max_kg + 1, 10)))
+                axis=alt.Axis(
+                    values=list(range(0, max_kg + 1, 10)),
+                    labelOverlap=False,
+                    labelFlush=False,
+                    labelPadding=4
+                )
             ),
             color=alt.Color("항목:N", sort=order_kg, legend=alt.Legend(title="구분", orient="top")),
             tooltip=["날짜", "항목", "수치(kg)"]
-        ).properties(height=280)
+        ).properties(height=320)
         st.altair_chart(chart_kg, use_container_width=True)
         
-        # 차트 2: 체지방률(%) & BMI 추이 (Y축 0부터 5 단위)
+        # 차트 2: 체지방률(%) & BMI 추이 (Y축 0부터 5 단위 라벨 전체 표시)
         st.caption("📊 월간 체지방률(%) 및 BMI 변화 추이")
         order_idx = ["체지방률(%)", "BMI"]
         df_idx_melt = df_ib_grouped.rename(columns={
@@ -715,11 +720,16 @@ with tab_monthly:
                 "수치:Q",
                 title="수치 (% / BMI)",
                 scale=alt.Scale(domain=[0, max_idx], nice=False),
-                axis=alt.Axis(tickMinStep=5, values=list(range(0, max_idx + 1, 5)))
+                axis=alt.Axis(
+                    values=list(range(0, max_idx + 1, 5)),
+                    labelOverlap=False,
+                    labelFlush=False,
+                    labelPadding=4
+                )
             ),
             color=alt.Color("항목:N", sort=order_idx, legend=alt.Legend(title="지표", orient="top")),
             tooltip=["날짜", "항목", "수치"]
-        ).properties(height=250)
+        ).properties(height=280)
         st.altair_chart(chart_idx, use_container_width=True)
     else:
         st.info(f"{selected_month}월에 기록된 인바디 데이터가 아직 없습니다.")
