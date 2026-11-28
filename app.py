@@ -457,7 +457,7 @@ if not st.session_state.logged_in_user:
                             or stored_pw == hashlib.sha256(f"carejaro_{input_clean}".encode()).hexdigest()
                         )
                         if not is_valid:
-                            st.error("비밀번호가 일치하지 않습니다. (시트 B열의 비밀번호 또는 해시값을 확인해 주세요)")
+                            st.error("비밀번호가 일치하지 않습니다.")
                         else:
                             st.session_state.logged_in_user = uid_clean
                             st.rerun()
