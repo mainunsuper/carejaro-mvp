@@ -208,7 +208,13 @@ def get_gspread_client():
 
 def get_worksheets():
     gc = get_gspread_client()
-    sheet_url = st.secrets["SPREADSHEET_URL"]
+    sheet_url = (
+        st.secrets.get("SPREADSHEET_URL")
+        or st.secrets.get("GOOGLE_SHEET_URL")
+        or st.secrets.get("SHEET_URL")
+        or st.secrets.get("sheet_url")
+        or st.secrets.get("connections", {}).get("gsheets", {}).get("spreadsheet")
+    )
     sh = gc.open_by_url(sheet_url)
 
     required_tabs = {
