@@ -78,12 +78,22 @@ def get_gsheet_worksheets():
             settings_ws = sh.add_worksheet(title="user_settings", rows=200, cols=6)
         if not settings_ws.row_values(1):
             settings_ws.append_row(["user_id", "dose_mg", "last_dose_date", "weeks_used", "updated_at"])
+        
+        # injection_logs 탭 (주사 시간·부위 로테이션 기록용)
+        try:
+            injection_ws = sh.worksheet("injection_logs")
+        except gspread.WorksheetNotFound:
+            injection_ws = sh.add_worksheet(title="injection_logs", rows=1000, cols=8)
+        if not injection_ws.row_values(1):
+            injection_ws.append_row([
+                "timestamp", "user_id", "injected_at", "dose_mg", "site", "memo", "week_label"
+            ])
             
-        return meal_ws, inbody_ws, water_ws, settings_ws, None
+        return meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, None
     except Exception as e:
-        return None, None, None, None, str(e)
+        return None, None, None, None, None, str(e)
 
-meal_ws, inbody_ws, water_ws, settings_ws, sheet_error = get_gsheet_worksheets()
+meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, sheet_error = get_gsheet_worksheets()
 
 # 사용자 투약 설정 저장/업데이트 함수
 def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int):
@@ -176,16 +186,25 @@ CURATION_CATALOG = {
 st.title("💉 케어자로")
 st.caption("식단·인바디·수분까지 한 번에 관리하는 GLP-1 맞춤 코치")
 
-user_id = st.sidebar.text_input("나만의 닉네임 코드 (필수 입력)",
+user_id = st.sidebar.text_input(
+    "나만의 닉네임 코드 (필수 입력)",
     value="",
     placeholder="예: 다이어터01 (실명·전화번호 금지)"
 )
 if not user_id.strip():
     st.info("👈 좌측 상단 `>` 버튼을 눌러 **나만의 닉네임 코드**(예: `다이어터01`)를 먼저 입력해 주세요. 입력한 코드로 내 기록만 따로 저장됩니다.")
     st.stop()
-    
+
 if sheet_error:
     st.sidebar.warning(f"DB 미연동 모드: {sheet_error}")
+
+# 기존 meal_records, ib_records, water_records 로드 아래에 추가
+inj_records = []
+if injection_ws is not None:
+    try:
+        inj_records = [r for r in injection_ws.get_all_records() if str(r.get("user_id")) == user_id]
+    except Exception:
+        pass
 
 # 전체 기록 로드 (사용자별 필터링)
 meal_records, ib_records, water_records = [], [], []
@@ -452,13 +471,76 @@ with tab_today:
             st.caption("※ 이 추천은 제휴 마케팅 활동의 일환으로, 구매 시 일정액의 수수료를 제공받을 수 있습니다.")
 
 # ==========================================
-# TAB 2: 1주별 상세 기록 (주차별 자동 분류 탭)
+# TAB 2: 1주별 상세 기록 (투약 부위·시간 + 주간 식단/인바디 통합)
 # ==========================================
 with tab_weekly:
-    st.subheader("🗓️ 1주별 기록 모아보기")
+    st.subheader("🗓️ 1주별 상세 기록 & 투약 부위 관리")
     
+    site_options = [
+        "복부 좌측 (배꼽 왼쪽 5cm 이상)",
+        "복부 우측 (배꼽 오른쪽 5cm 이상)",
+        "허벅지 좌측 (앞·바깥쪽)",
+        "허벅지 우측 (앞·바깥쪽)",
+        "상완 좌측 (팔뚝 뒤쪽)",
+        "상완 우측 (팔뚝 뒤쪽)"
+    ]
+    
+    # 직전 주사 부위 확인 및 다음 로테이션 부위 추천
+    default_site_idx = 0
+    if inj_records:
+        last_inj = inj_records[-1]
+        last_site = str(last_inj.get("site", ""))
+        last_time = str(last_inj.get("injected_at", ""))
+        st.info(f"📌 **직전 투여:** {last_time} · **{last_site}** ({last_inj.get('dose_mg')}mg)")
+        if last_site in site_options:
+            default_site_idx = (site_options.index(last_site) + 1) % len(site_options)
+            st.caption(f"💡 부위 뭉침 방지를 위해 이번 주에는 **{site_options[default_site_idx]}** 투여를 권장합니다.")
+
+    # 접이식 또는 상단 입력 폼으로 주사 시간·부위 기록
+    with st.expander("💉 이번 주 주사 시간 · 부위 기록하기", expanded=True):
+        with st.form("weekly_injection_form"):
+            ic1, ic2 = st.columns(2)
+            with ic1:
+                inj_date = st.date_input("투약 날짜", value=date.today())
+                inj_dose = st.selectbox("투약 용량 (mg)", dose_options, index=default_dose_idx)
+            with ic2:
+                inj_time = st.time_input("투약 시간", value=datetime.now().time())
+                inj_site = st.selectbox("주사 부위 선택", site_options, index=default_site_idx)
+                
+            inj_memo = st.text_input("특이사항 메모 (선택)", placeholder="예: 아침 공복 투약, 따끔거림 없음")
+            submitted_inj = st.form_submit_button("✅ 주사 시간·부위 저장 및 주기 자동 갱신", type="primary", use_container_width=True)
+            
+            if submitted_inj:
+                injected_at_str = f"{inj_date.strftime('%Y-%m-%d')} {inj_time.strftime('%H:%M')}"
+                inj_week_label = get_week_label(inj_date)
+                
+                if injection_ws is not None:
+                    try:
+                        injection_ws.append_row([
+                            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            user_id,
+                            injected_at_str,
+                            inj_dose,
+                            inj_site,
+                            inj_memo,
+                            inj_week_label
+                        ])
+                    except Exception as e:
+                        st.error(f"투약 기록 저장 중 오류: {e}")
+                
+                # 메인 화면의 최근 주사일 및 유지 주차도 함께 자동 갱신
+                diff_days = (inj_date - saved_dose_date).days
+                new_weeks = (weeks_used + max(1, round(diff_days / 7))) if diff_days >= 5 else weeks_used
+                save_user_settings(settings_ws, user_id, inj_dose, inj_date, new_weeks)
+                
+                st.toast(f"💉 {injected_at_str} ({inj_site}) 저장 완료!")
+                st.rerun()
+
+    st.divider()
+
+    # 주차 선택 필터
     all_weeks = set([current_week_label])
-    for r in meal_records + ib_records + water_records:
+    for r in meal_records + ib_records + water_records + inj_records:
         wl = r.get("week_label")
         if wl:
             all_weeks.add(str(wl))
@@ -482,10 +564,12 @@ with tab_weekly:
                 return False
         return False
 
+    w_inj = [r for r in inj_records if match_week(r)]
     w_meals = [r for r in meal_records if match_week(r)]
     w_inbody = [r for r in ib_records if match_week(r)]
     w_water = [r for r in water_records if match_week(r)]
 
+    # 해당 주차 영양·수분 요약 지표
     wk_pro = round(sum(float(r.get("protein_g", 0)) for r in w_meals), 1)
     wk_carb = round(sum(float(r.get("carbs_g", 0)) for r in w_meals), 1)
     wk_fat = round(sum(float(r.get("fat_g", 0)) for r in w_meals), 1)
@@ -497,6 +581,16 @@ with tab_weekly:
     wc3.metric("주간 누적 지방", f"{wk_fat} g")
     wc4.metric("주간 누적 수분", f"{wk_water_total} ml")
 
+    # 1) 해당 주차 주사 시간·부위 기록
+    st.markdown("##### 💉 해당 주차 투약 시간 · 부위 기록")
+    if w_inj:
+        df_w_inj = pd.DataFrame(w_inj)[["injected_at", "dose_mg", "site", "memo"]]
+        df_w_inj.columns = ["투약일시", "용량(mg)", "주사부위", "메모"]
+        st.dataframe(df_w_inj, use_container_width=True, hide_index=True)
+    else:
+        st.caption("선택한 주차에 기록된 주사 시간·부위 데이터가 없습니다.")
+
+    # 2) 해당 주차 인바디 기록
     st.markdown("##### 📊 해당 주차 인바디 기록")
     if w_inbody:
         df_w_ib = pd.DataFrame(w_inbody)[["timestamp", "weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct"]]
@@ -505,6 +599,7 @@ with tab_weekly:
     else:
         st.caption("선택한 주차에 기록된 인바디 데이터가 없습니다.")
 
+    # 3) 해당 주차 식단 로그
     st.markdown("##### 🍽️ 해당 주차 식단 로그")
     if w_meals:
         df_w_meal = pd.DataFrame(w_meals)[["timestamp", "foods", "calories", "protein_g", "carbs_g", "fat_g", "gi_burden"]]
@@ -593,7 +688,7 @@ with tab_monthly:
 
 st.divider()
 st.caption(
-    "⚠️ **면책 및 개인정보 안내:** 본 서비스(케어자로)는 식단, 수분 및 체성분 기록을 돕는 자가 관리 보조 도구이며, "
+    "⚠️ **면책 및 개인정보 안내:** 본 서비스(케어자로)는 식단, 수분, 체성분 및 투약 일정을 돕는 자가 관리 보조 도구이며, "
     "의학적 진단·처방이나 전문의약품의 투약 용량 결정을 대신하지 않습니다. 투약 및 부작용 관련 사항은 반드시 담당 의사와 상의하세요. "
     "개인정보 보호를 위해 실명이나 연락처 대신 임의의 닉네임 코드를 사용해 주세요.\n\n"
     "© 2026 Carejaro. All rights reserved."
