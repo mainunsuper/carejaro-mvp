@@ -565,14 +565,14 @@ hours_elapsed = max(0.0, (datetime.now() - last_dose_dt.to_pydatetime()).total_s
 days_elapsed = int(hours_elapsed // 24) + 1
 remaining_mg = estimate_tirzepatide_remaining(current_dose_mg, hours_elapsed)
 raw_dc = user_cfg.get("dose_count")
-if not raw_dc and len(user_cfg) > 8:
+if raw_dc in (None, "") and len(user_cfg) > 8:
     raw_dc = list(user_cfg.values())[8]
 try:
-    base_dose_count = max(1, int(float(str(raw_dc).strip())))
+    base_dose_count = max(0, int(float(str(raw_dc).strip())))
 except (ValueError, TypeError):
-    base_dose_count = 1
+    base_dose_count = 1 if not dose_records else 0
 
-total_doses_count = base_dose_count + len(dose_records)
+total_doses_count = max(1, base_dose_count + len(dose_records))
 current_week_label = get_week_label(date.today())
 
 latest_weight = 75.0
@@ -636,7 +636,8 @@ with st.sidebar:
                             if "updated_at" in h:
                                 ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
                             col_dc = (h.index("dose_count") + 1) if "dose_count" in h else 9
-                            ws_map["user_settings"].update_cell(r_idx, col_dc, str(edit_dose_count))
+                            adjusted_base = max(0, int(edit_dose_count) - len(dose_records))
+                            ws_map["user_settings"].update_cell(r_idx, col_dc, str(adjusted_base))
                             break
                 clear_sheet_cache()
                 st.success("프로필 정보가 수정되었습니다!")
