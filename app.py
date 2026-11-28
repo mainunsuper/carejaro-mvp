@@ -15,6 +15,7 @@ import altair as alt
 import gspread
 import pandas as pd
 import streamlit as st
+import io
 from google import genai
 from google.genai import types
 from google.oauth2.service_account import Credentials
@@ -315,7 +316,8 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
                     response_mime_type="application/json",
                     response_schema=schema,
                     temperature=temperature,
-                    max_output_tokens=1000,
+                    max_output_tokens=500,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                 ),
             )
         except Exception as e:
@@ -890,7 +892,7 @@ with tab_today:
     meal_slot = st.selectbox("기록 구분 (식단 사진일 때 적용)", ["아침", "점심", "저녁", "간식·보충제"], key="photo_meal_slot")
     portion_ratio = st.slider("실제 섭취량 비율 (남겼을 때 조절)", min_value=10, max_value=150, value=100, step=10, format="%d%%")
 
-    uploaded_file = st.file_uploader("음식 사진, 영양제 라벨 또는 인바디/체중계 화면 업로드", type=["jpg", "jpeg", "png", "webp"])
+uploaded_file = st.file_uploader("음식 사진, 영양제 라벨 또는 인바디/체중계 화면 업로드", type=["jpg", "jpeg", "png", "webp"])
     if uploaded_file is not None:
         img = Image.open(uploaded_file).convert("RGB")
         st.image(img, caption="업로드된 이미지", use_container_width=True)
@@ -898,9 +900,13 @@ with tab_today:
             if not can_ai:
                 st.error(f"일일 AI 분석 한도({DAILY_MEAL_AI_LIMIT}회)를 모두 사용하셨습니다. 내일 다시 이용해 주세요.")
             else:
-                with st.spinner("이미지 유형을 판별하고 맞춤 데이터를 분석 중입니다..."):
+                with st.spinner("이미지를 분석하고 기록을 저장 중입니다..."):
                     ai_img = img.copy()
-                    ai_img.thumbnail((1024, 1024))
+                    ai_img.thumbnail((768, 768))
+                    buf = io.BytesIO()
+                    ai_img.save(buf, format="JPEG", quality=80)
+                    img_part = types.Part.from_bytes(data=buf.getvalue(), mime_type="image/jpeg")
+
                     img_prompt = f"""
                     당신은 GLP-1 비만치료제(마운자로 {current_dose_mg}mg, 투약 {days_elapsed}일 차) 투약자를 전담하는 영양·체성분 AI 코치입니다.
                     사용자 중점 관리 목표: {', '.join(saved_goals_valid)}
@@ -913,7 +919,7 @@ with tab_today:
                     2. 인바디/체성분 결과지 화면이면 `image_type`을 `'INBODY'`로 설정하고 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%)을 정확히 추출한 뒤 근손실 여부를 평가하세요.
                     """
                     try:
-                        resp = call_gemini_safe(client, [ai_img, img_prompt], UnifiedAnalysisResult, temperature=0.2)
+                        resp = call_gemini_safe(client, [img_part, img_prompt], UnifiedAnalysisResult, temperature=0.2)
                         res = UnifiedAnalysisResult.model_validate_json(resp.text)
                         now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -936,17 +942,8 @@ with tab_today:
                                 res.coaching_feedback,
                                 current_week_label,
                             ])
-                            ws_map["inbody_logs"].append_row([
-                                now_ts,
-                                user_id,
-                                str(round(res.weight_kg, 2)),
-                                str(round(res.skeletal_muscle_kg, 2)),
-                                str(round(res.body_fat_mass_kg, 2)),
-                                str(round(res.body_fat_pct, 2)),
-                                res.coaching_feedback,
-                                current_week_label,
-                            ])
-                            clear_sheet_cache()
+                            # ▼ 인바디 시트 캐시만 부분 초기화
+                            safe_get_records.clear("inbody_logs")
                             st.session_state["last_ai_result"] = {
                                 "type": "INBODY",
                                 "data": res.model_dump(),
@@ -975,7 +972,8 @@ with tab_today:
                                 res.coaching_feedback,
                                 current_week_label,
                             ])
-                            clear_sheet_cache()
+                            # ▼ 식단 시트 캐시만 부분 초기화
+                            safe_get_records.clear("meal_logs")
                             st.session_state["last_ai_result"] = {
                                 "type": "MEAL",
                                 "foods": foods_str,
@@ -988,7 +986,7 @@ with tab_today:
                             st.rerun()
                     except Exception as e:
                         st.error(f"AI 분석 중 일시적 지연이 발생했습니다. 잠시 후 다시 시도해 주세요. ({e})")
-
+                        
     st.markdown("##### ✍️ 사진이 없을 땐 텍스트 한 줄로 바로 기록")
     with st.form("text_meal_form", clear_on_submit=True):
         tc1, tc2 = st.columns([3, 1])
