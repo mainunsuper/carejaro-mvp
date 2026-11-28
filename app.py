@@ -1,8 +1,8 @@
 import json
 import time
 import hashlib
-from datetime import datetime, date, timedelta
-from typing import List, Optional
+from datetime import datetime, date
+from typing import List
 
 import altair as alt
 import gspread
@@ -205,6 +205,7 @@ def get_gspread_client():
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
     return gspread.authorize(creds)
 
+
 def find_secret_recursive(obj, keyword: str):
     if isinstance(obj, str) and keyword in obj:
         return obj
@@ -215,6 +216,7 @@ def find_secret_recursive(obj, keyword: str):
                 return found
     return None
 
+
 def get_worksheets():
     gc = get_gspread_client()
     sheet_url = find_secret_recursive(st.secrets, "docs.google.com/spreadsheets")
@@ -222,7 +224,7 @@ def get_worksheets():
         sh = gc.open_by_url(sheet_url)
     else:
         candidate = None
-        for k, v in st.secrets.items():
+        for _, v in st.secrets.items():
             if isinstance(v, str) and not v.startswith("AIza") and not v.strip().startswith("{"):
                 candidate = v.strip()
                 break
@@ -270,7 +272,7 @@ def safe_get_records(tab_name: str, uid: str = "") -> List[dict]:
         for r in rows[1:]:
             padded = r + [""] * (len(headers) - len(r))
             rec = {headers[i]: padded[i] for i in range(len(headers))}
-            if uid and rec.get("user_id", "") != uid:
+            if uid and str(rec.get("user_id") or list(rec.values())[0]).strip() != uid:
                 continue
             records.append(rec)
         return records
@@ -318,7 +320,7 @@ def get_week_label(dt_obj: date) -> str:
 
 
 def estimate_tirzepatide_remaining(dose_mg: float, hours_elapsed: float) -> float:
-    half_life_hours = 120.0  # 마운자로(티르제파타이드) 평균 반감기 약 5일(120시간)
+    half_life_hours = 120.0
     if hours_elapsed <= 24:
         absorption_factor = 0.65 + 0.35 * (hours_elapsed / 24.0)
         return round(dose_mg * absorption_factor, 2)
@@ -389,7 +391,7 @@ if "logged_in_user" not in st.session_state:
 if not st.session_state.logged_in_user:
     tab_login, tab_register = st.tabs(["🔑 로그인", "🆕 신규 사용자 등록"])
 
-with tab_login:
+    with tab_login:
         with st.form("login_form"):
             in_uid = st.text_input("닉네임 코드 (예: seongguk89)", placeholder="등록하신 영문/숫자 코드")
             in_pw = st.text_input("비밀번호 (8자리 이상)", type="password")
@@ -459,7 +461,7 @@ with tab_login:
                     st.error("비밀번호 확인이 일치하지 않습니다.")
                 else:
                     users = safe_get_records("user_settings")
-                    if any(u.get("user_id") == uid_clean for u in users):
+                    if any(str(u.get("user_id") or list(u.values())[0]).strip() == uid_clean for u in users):
                         st.error("이미 사용 중인 닉네임 코드입니다.")
                     else:
                         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -485,7 +487,10 @@ with tab_login:
 # ==========================================
 user_id = st.session_state.logged_in_user
 all_settings = safe_get_records("user_settings")
-user_cfg = next((u for u in all_settings if u.get("user_id") == user_id), None)
+user_cfg = next(
+    (u for u in all_settings if str(u.get("user_id") or list(u.values())[0]).strip() == user_id),
+    None,
+)
 
 if not user_cfg:
     st.session_state.logged_in_user = None
@@ -497,7 +502,6 @@ ib_records = safe_get_records("inbody_logs", user_id)
 water_records = safe_get_records("water_logs", user_id)
 cond_records = safe_get_records("condition_logs", user_id)
 
-# 최신 투약 기준일/용량/부위 산출 (user_settings 우선)
 try:
     current_dose_mg = float(user_cfg.get("dose_mg") or 2.5)
 except ValueError:
@@ -516,7 +520,6 @@ remaining_mg = estimate_tirzepatide_remaining(current_dose_mg, hours_elapsed)
 total_doses_count = max(1, len(dose_records))
 current_week_label = get_week_label(date.today())
 
-# 최신 체중 기반 일일 권장 단백질/수분 계산
 latest_weight = 75.0
 if ib_records:
     w_vals = pd.to_numeric([r.get("weight_kg", 0) for r in ib_records], errors="coerce")
@@ -539,12 +542,14 @@ with st.sidebar:
         st.caption("탈퇴 시 모든 기록이 삭제되며 복구할 수 없습니다.")
         del_pw = st.text_input("비밀번호 확인", type="password", key="del_pw_input")
         if st.button("영구 탈퇴 실행", type="secondary", use_container_width=True):
-            if user_cfg.get("password_hash") == hash_password(del_pw):
-                for t_name, ws in ws_map.items():
+            vals = list(user_cfg.values())
+            stored_pw = str(user_cfg.get("password_hash") or (vals[1] if len(vals) > 1 else "")).strip()
+            if stored_pw in (hash_password(del_pw), del_pw.strip()):
+                for _, ws in ws_map.items():
                     rows = ws.get_all_values()
                     if len(rows) > 1:
                         h = rows[0]
-                        u_col = h.index("user_id")
+                        u_col = h.index("user_id") if "user_id" in h else 0
                         for idx in range(len(rows) - 1, 0, -1):
                             if len(rows[idx]) > u_col and rows[idx][u_col] == user_id:
                                 ws.delete_rows(idx + 1)
@@ -587,7 +592,6 @@ with tab_today:
             "혈중 농도가 떨어지며 식욕이 올라올 수 있습니다. 정제 탄수화물 대신 수분·식이섬유·단백질로 포만감을 먼저 채우세요."
         )
 
-    # 7일 체내 약물 농도 반감기 곡선 그래픽
     curve_hours = list(range(0, 169, 6))
     curve_df = pd.DataFrame({
         "경과일": [round(h / 24.0, 2) for h in curve_hours],
@@ -622,7 +626,6 @@ with tab_today:
     )
     st.altair_chart((area_chart + point_chart).properties(height=155), use_container_width=True)
 
-    # 1) 주사 맞음 · 용량·시간·부위 기록
     with st.expander("💉 오늘 주사 맞음 · 용량·시간·부위 기록하기", expanded=False):
         rec_next_site = get_next_site(last_site)
         st.caption(f"📌 직전 투여: {saved_last_dose_str} · {last_site} ({current_dose_mg}mg) → **권장 로테이션: {rec_next_site}**")
@@ -646,19 +649,22 @@ with tab_today:
             all_rows = ws_map["user_settings"].get_all_values()
             if len(all_rows) > 1:
                 h = all_rows[0]
-                u_idx = h.index("user_id") + 1
+                u_idx = (h.index("user_id") + 1) if "user_id" in h else 1
                 for r_idx, row in enumerate(all_rows[1:], start=2):
                     if len(row) >= u_idx and row[u_idx - 1] == user_id:
-                        ws_map["user_settings"].update_cell(r_idx, h.index("dose_mg") + 1, str(new_dose_mg))
-                        ws_map["user_settings"].update_cell(r_idx, h.index("last_dose_date") + 1, dose_dt_str)
-                        ws_map["user_settings"].update_cell(r_idx, h.index("injection_site") + 1, new_site)
-                        ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
+                        if "dose_mg" in h:
+                            ws_map["user_settings"].update_cell(r_idx, h.index("dose_mg") + 1, str(new_dose_mg))
+                        if "last_dose_date" in h:
+                            ws_map["user_settings"].update_cell(r_idx, h.index("last_dose_date") + 1, dose_dt_str)
+                        if "injection_site" in h:
+                            ws_map["user_settings"].update_cell(r_idx, h.index("injection_site") + 1, new_site)
+                        if "updated_at" in h:
+                            ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
                         break
             clear_sheet_cache()
             st.success("✅ 투약 기록이 저장되었으며 상단 주기가 최신화되었습니다!")
             st.rerun()
 
-    # 2) 오늘 섭취 · 수분 실시간 대시보드
     today_str = date.today().strftime("%Y-%m-%d")
     today_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(today_str)]
     today_waters = [r for r in water_records if str(r.get("timestamp", "")).startswith(today_str)]
@@ -672,7 +678,6 @@ with tab_today:
     m2.metric("오늘 단백질", f"{round(sum_prot, 1)} / {target_protein_g} g")
     m3.metric("오늘 수분", f"{sum_water:,} / {target_water_ml:,} ml")
 
-    # 3) 원클릭 수분 추가
     st.markdown("##### 💧 원클릭 수분 기록")
     wc1, wc2, wc3 = st.columns(3)
     for col, ml_val in zip([wc1, wc2, wc3], [250, 500, 1000]):
@@ -688,7 +693,6 @@ with tab_today:
 
     st.divider()
 
-    # 4) 한 컷 통합 AI 분석 (식단 사진 + 인바디 캡처)
     can_ai, remain_ai = check_daily_ai_quota(meal_records, ib_records)
     st.markdown(f"##### 📸 한 컷 통합 AI 분석 (식단 · 영양제 · 인바디) `오늘 잔여 {remain_ai}/{DAILY_MEAL_AI_LIMIT}회`")
     meal_slot = st.selectbox("기록 구분 (식단 사진일 때 적용)", ["아침", "점심", "저녁", "간식·보충제"], key="photo_meal_slot")
@@ -774,7 +778,6 @@ with tab_today:
                     except Exception as e:
                         st.error(f"AI 분석 중 일시적 지연이 발생했습니다. 잠시 후 다시 시도해 주세요. ({e})")
 
-    # 5) 텍스트 한 줄 간편 식단 기록
     st.markdown("##### ✍️ 사진이 없을 땐 텍스트 한 줄로 바로 기록")
     with st.form("text_meal_form", clear_on_submit=True):
         tc1, tc2 = st.columns([3, 1])
@@ -833,7 +836,6 @@ with tab_today:
                 except Exception as e:
                     st.error(f"텍스트 분석 중 오류가 발생했습니다: {e}")
 
-    # 방금 분석된 결과 카드 표시
     if "last_ai_result" in st.session_state and st.session_state["last_ai_result"]:
         last_res = st.session_state["last_ai_result"]
         if last_res["type"] == "INBODY":
@@ -852,7 +854,6 @@ with tab_today:
 
     st.divider()
 
-    # 6) 오늘의 컨디션 & 부작용 체크 (같은 날짜면 덮어쓰기)
     st.markdown("##### 🩺 오늘의 컨디션 & 부작용 체크")
     today_cond = next((c for c in cond_records if c.get("date") == today_str), None)
     default_syms = [s.strip() for s in today_cond.get("gi_symptoms", "").split(",") if s.strip()] if today_cond else []
@@ -874,7 +875,8 @@ with tab_today:
             updated = False
             if len(rows) > 1:
                 h = rows[0]
-                u_i, d_i = h.index("user_id"), h.index("date")
+                u_i = h.index("user_id") if "user_id" in h else 1
+                d_i = h.index("date") if "date" in h else 2
                 for idx, r in enumerate(rows[1:], start=2):
                     if len(r) > max(u_i, d_i) and r[u_i] == user_id and r[d_i] == today_str:
                         ws_map["condition_logs"].update(
@@ -891,7 +893,6 @@ with tab_today:
             st.success("오늘의 컨디션이 저장되었습니다.")
             st.rerun()
 
-    # 7) 오늘 기록 내역 & 오입력 되돌리기
     with st.expander("↩️ 오늘 입력 내역 확인 및 오입력 되돌리기"):
         undo_target = st.selectbox(
             "삭제할 최근 기록 항목 선택",
@@ -903,7 +904,7 @@ with tab_today:
             rows = ws.get_all_values()
             deleted = False
             if len(rows) > 1:
-                u_col = rows[0].index("user_id")
+                u_col = rows[0].index("user_id") if "user_id" in rows[0] else 1
                 for idx in range(len(rows) - 1, 0, -1):
                     if len(rows[idx]) > u_col and rows[idx][u_col] == user_id:
                         ws.delete_rows(idx + 1)
@@ -969,7 +970,6 @@ with tab_weekly:
         df_show.columns = ["일시", "구분", "음식/영양제", "칼로리(kcal)", "단백질(g)", "위장부담"]
         st.dataframe(df_show, use_container_width=True, hide_index=True)
 
-    # 주간 AI 정밀 진단 (하루 최대 2회 제한 + 세션 캐싱)
     report_quota_key = f"ai_report_cnt_{date.today().strftime('%Y-%m-%d')}"
     st.session_state.setdefault(report_quota_key, 0)
     weekly_cache_key = f"weekly_report_{selected_week}"
@@ -1109,3 +1109,20 @@ with tab_monthly:
         for idx_m, act in enumerate(m_rep["next_action_plan"], 1):
             st.write(f"{idx_m}. {act}")
         render_curation_card(m_rep.get("recommended_category", "WPI_PROTEIN"))
+
+# ==========================================
+# 8. 하단 공통 의료 면책 및 제휴 안내 문구
+# ==========================================
+st.divider()
+st.markdown(
+    """
+<div style="background-color:#F8FAFC; border:1px solid #E2E8F0; border-radius:12px;
+            padding:0.95rem 1.1rem; font-size:0.78rem; color:#64748B; line-height:1.55;">
+    ⚠️ <strong>의료 및 건강 관리 유의사항</strong><br>
+    • 본 서비스(케어자로)에서 제공하는 체내 약물 잔존량 추정치, 영양 분석 및 AI 코칭은 일반적인 약동학(반감기) 모델과 입력 데이터를 기반으로 한 <strong>자기관리 참고용 정보</strong>이며, 의사의 전문적인 의학적 진단·처방·투약 지시를 대체하지 않습니다.<br>
+    • 심한 구토, 지속적인 복통, 탈수, 저혈당 의심 증상 등 이상 반응이 나타날 경우 즉시 투약을 중단하고 담당 전문의와 상담하시기 바랍니다.<br>
+    • 추천 제품 링크를 통한 구매 시 서비스 운영자에게 소정의 제휴 수수료가 지급될 수 있으나, 구매자에게 추가 비용은 발생하지 않습니다.
+</div>
+""",
+    unsafe_allow_html=True,
+)
