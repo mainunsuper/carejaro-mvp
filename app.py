@@ -111,6 +111,24 @@ meal_ws, inbody_ws, water_ws, settings_ws, injection_ws, condition_ws, sheet_err
 
 def hash_pw(pw: str) -> str:
     return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
+def safe_get_records(ws) -> list[dict]:
+    if ws is None:
+        return []
+    try:
+        rows = ws.get_all_values()
+        if len(rows) < 2:
+            return []
+        headers = [h.strip() for h in rows[0]]
+        result = []
+        for row in rows[1:]:
+            item = {}
+            for idx, h in enumerate(headers):
+                if h:
+                    item[h] = row[idx] if idx < len(row) else ""
+            result.append(item)
+        return result
+    except Exception:
+        return []
 
 # 사용자 설정 저장/업데이트 함수
 def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_hash: str = "", h_cm: float = 0.0, interests_str: str = ""):
@@ -295,7 +313,7 @@ if not st.session_state["auth_user"]:
                 if not in_id or not in_pw:
                     st.warning("닉네임과 비밀번호를 모두 입력해 주세요.")
                 elif settings_ws is not None:
-                    s_records = settings_ws.get_all_records()
+                    s_records = safe_get_records(settings_ws)
                     user_s = [r for r in s_records if str(r.get("user_id")) == in_id]
                     if not user_s:
                         st.error("등록되지 않은 닉네임입니다. '신규 가입' 탭에서 먼저 가입해 주세요.")
@@ -346,7 +364,7 @@ if not st.session_state["auth_user"]:
                 elif len(new_pw) < 8:
                     st.warning("보안을 위해 비밀번호는 8자리 이상 입력해 주세요.")
                 elif settings_ws is not None:
-                    s_records = settings_ws.get_all_records()
+                    s_records = safe_get_records(settings_ws)
                     if any(str(r.get("user_id")) == new_id for r in s_records):
                         st.error("이미 사용 중인 닉네임입니다. 다른 닉네임을 입력해 주세요.")
                     else:
@@ -405,7 +423,7 @@ saved_interests = "근손실 방어 & 체지방 감량"
 
 if settings_ws is not None:
     try:
-        s_records = settings_ws.get_all_records()
+        s_records = safe_get_records(settings_ws)
         user_s = [r for r in s_records if str(r.get("user_id")) == user_id]
         if user_s:
             saved_dose_mg = float(user_s[-1].get("dose_mg", 5.0))
