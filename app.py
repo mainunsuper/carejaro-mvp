@@ -130,6 +130,29 @@ def safe_get_records(ws) -> list[dict]:
     except Exception:
         return []
 
+def delete_user_account(ws_list: list, uid: str):
+    for ws in ws_list:
+        if ws is None:
+            continue
+        try:
+            rows = ws.get_all_values()
+            if len(rows) < 2:
+                continue
+            headers = [h.strip() for h in rows[0]]
+            if "user_id" not in headers:
+                continue
+            uid_col = headers.index("user_id")
+            
+            # 행 번호가 밀리지 않도록 뒤쪽(아래) 행부터 역순 삭제
+            rows_to_delete = [
+                idx for idx, r in enumerate(rows[1:], start=2)
+                if uid_col < len(r) and str(r[uid_col]).strip() == uid
+            ]
+            for r_idx in sorted(rows_to_delete, reverse=True):
+                ws.delete_rows(r_idx)
+        except Exception as e:
+            st.error(f"데이터 삭제 중 오류 발생 ({ws.title}): {e}")
+
 # 사용자 설정 저장/업데이트 함수
 def save_user_settings(ws, uid: str, d_mg: float, l_date: date, w_used: int, pw_hash: str = "", h_cm: float = 0.0, interests_str: str = ""):
     if ws is None:
@@ -464,6 +487,35 @@ with st.sidebar.expander("⚙️ 내 기본 정보 · 용량 수정", expanded=F
 if st.sidebar.button("로그아웃", use_container_width=True):
     st.session_state["auth_user"] = None
     st.rerun()
+
+with st.sidebar.expander("🚨 회원 탈퇴 (데이터 영구 삭제)", expanded=False):
+    st.caption("탈퇴 시 계정 정보와 모든 식단·인바디·투약·수분 기록이 즉시 영구 삭제되며 복구할 수 없습니다.")
+    del_pw = st.text_input("비밀번호 재확인", type="password", key="del_pw_input")
+    del_agree = st.checkbox("모든 기록이 영구 삭제됨에 동의합니다.", key="del_agree_chk")
+    
+    if st.button("회원 탈퇴 실행", type="secondary", use_container_width=True):
+        if not del_pw:
+            st.warning("비밀번호를 입력해 주세요.")
+        elif not del_agree:
+            st.warning("영구 삭제 동의란에 체크해 주세요.")
+        else:
+            s_records = safe_get_records(settings_ws)
+            user_s = [r for r in s_records if str(r.get("user_id")) == user_id]
+            stored_hash = str(user_s[-1].get("password_hash", "")).strip() if user_s else ""
+            
+            if stored_hash and stored_hash != hash_pw(del_pw):
+                st.error("비밀번호가 일치하지 않습니다.")
+            else:
+                with st.spinner("계정 및 모든 누적 데이터를 삭제하는 중입니다..."):
+                    delete_user_account(
+                        [settings_ws, meal_ws, inbody_ws, water_ws, injection_ws, condition_ws],
+                        user_id
+                    )
+                    # 세션 상태 초기화 후 로그인 화면으로 복귀
+                    for k in list(st.session_state.keys()):
+                        del st.session_state[k]
+                    st.toast("회원 탈퇴 및 모든 데이터 삭제가 완료되었습니다.")
+                    st.rerun()
 
 # 현재 활성 상태 변수
 current_weight = latest_weight
