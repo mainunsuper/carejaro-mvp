@@ -385,7 +385,8 @@ with tab_today:
                    - 사진 속 음식을 한국 표준 1인분 기준으로 분석한 뒤, 실제 섭취 비율({portion_multiplier}배)을 곱한 최종 칼로리·단백질·탄수화물·지방을 계산하세요.
                    - 현재 약물 주기와 부작용, 남은 탄·단·지 목표에 맞춘 식단 피드백과 보충제/식단 카테고리를 제안하세요.
                 2. image_type == 'INBODY' 인 경우:
-                   - 화면에서 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%), 기초대사량(kcal) 숫자를 정확히 추출하세요.
+                   - 화면에 표시된 체중(kg), 골격근량(kg), 체지방량(kg), 체지방률(%), 기초대사량(kcal) 숫자를 정확히 추출하세요.
+                   - 만약 인바디 앱 설정상 '체지방량(kg)'만 표시되어 있고 '체지방률(%)'이 안 보이면 `body_fat_pct`는 0.0으로 반환하고, 반대로 '체지방률(%)'만 표시되어 있고 '체지방량(kg)'이 안 보이면 `body_fat_kg`는 0.0으로 반환하세요.
                    - 직전 골격근량({prev_muscle_info}) 및 현재 체중 대비 골격근량 유지 수준을 평가하고, 근손실 방어를 위한 단백질 섭취 전략을 코칭하세요.
                 """
                 
@@ -402,9 +403,24 @@ with tab_today:
                 except Exception as api_err:
                     st.error(f"Gemini API 호출 오류 상세: {api_err}")
                     st.stop()
+                    
+            result = json.loads(response.text)
+            img_type = result.get("image_type", "MEAL").upper()
+            
+            # 인바디 체지방량(kg) <-> 체지방률(%) 상호 자동 보정
+            if img_type == "INBODY":
+                w_kg = float(result.get("weight_kg", 0.0))
+                bf_kg = float(result.get("body_fat_kg", 0.0))
+                bf_pct = float(result.get("body_fat_pct", 0.0))
                 
-                result = json.loads(response.text)
-                img_type = result.get("image_type", "MEAL").upper()
+                if w_kg > 0:
+                    # 체지방량만 있고 체지방률이 없는 경우 -> 체지방률 자동 계산
+                    if bf_kg > 0 and bf_pct <= 0:
+                        result["body_fat_pct"] = round((bf_kg / w_kg) * 100, 1)
+                    # 체지방률만 있고 체지방량이 없는 경우 -> 체지방량 자동 계산
+                    elif bf_pct > 0 and bf_kg <= 0:
+                        result["body_fat_kg"] = round(w_kg * (bf_pct / 100), 1)
+                
                 now_ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 
                 if img_type == "INBODY":
