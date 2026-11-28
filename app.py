@@ -578,7 +578,7 @@ target_water_ml = round(latest_weight * 32 / 100) * 100
 
 with st.sidebar:
     st.markdown(f"### 👤 `{user_id}` 님")
-    st.caption(f"현재 용량: **{current_dose_mg}mg** · 권장 단백질 **{target_protein_g}g**")
+    st.caption(f"현재 용량: **{current_dose_mg}mg** · 누적 **{total_doses_count}회차** · 권장 단백질 **{target_protein_g}g**")
     if saved_goals_valid:
         st.caption("🎯 목표: " + ", ".join(saved_goals_valid[:3]) + (" 외" if len(saved_goals_valid) > 3 else ""))
 
@@ -588,8 +588,7 @@ with st.sidebar:
 
     st.divider()
 
-    # [복원 1] 가입 시 등록한 내 기본 정보 및 관리 목표 수정
-with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
+    with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
         with st.form("edit_profile_form"):
             dose_opts = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0]
             p_dose_idx = dose_opts.index(current_dose_mg) if current_dose_mg in dose_opts else 0
@@ -634,15 +633,14 @@ with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
                 st.success("프로필 정보가 수정되었습니다!")
                 st.rerun()
 
-    # [복원 2] 관리자(admin) 전용 불필요 계정 일괄 삭제 패널
-    if user_id == "admin01":
+    if user_id in ("admin", "admin01"):
         st.divider()
         with st.expander("🛠️ 관리자 패널 · 사용자 계정 관리", expanded=True):
             all_u_list = safe_get_records("user_settings")
             target_uids = [
                 str(u.get("user_id") or list(u.values())[0]).strip()
                 for u in all_u_list
-                if str(u.get("user_id") or list(u.values())[0]).strip() not in ("", "admin")
+                if str(u.get("user_id") or list(u.values())[0]).strip() not in ("", "admin", "admin01")
             ]
             st.caption(f"현재 등록된 일반 사용자: **{len(target_uids)}명**")
             if target_uids:
@@ -700,7 +698,6 @@ with st.expander("⚙️ 내 기본 정보 및 목표 수정", expanded=False):
                 st.rerun()
             else:
                 st.error("비밀번호가 올바르지 않습니다.")
-
 # ==========================================
 # 7. 메인 3개 탭 구성
 # ==========================================
