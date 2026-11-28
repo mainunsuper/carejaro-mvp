@@ -643,29 +643,43 @@ with tab_monthly:
     m_inbody = [r for r in ib_records if str(r.get("timestamp", "")).startswith(selected_month)]
     m_water = [r for r in water_records if str(r.get("timestamp", "")).startswith(selected_month)]
 
-    # 1) 월간 체중 & 골격근량 변화 추이
-    st.markdown("#### 📉 월간 체중 · 골격근량 · 체지방량 변화 추이")
+    # 1) 월간 체중 · 골격근량 · 체지방량 · 체지방률 변화 추이
+    st.markdown("#### 📉 월간 체중 · 골격근량 · 체지방 변화 추이")
     if m_inbody:
         df_ib = pd.DataFrame(m_inbody)
         df_ib["날짜"] = df_ib["timestamp"].str[:10]
-        df_ib_grouped = df_ib.groupby("날짜", as_index=False)[["weight_kg", "skeletal_muscle_kg", "body_fat_kg"]].last()
+        
+        # 체지방률(%) 컬럼이 비어있거나 문자열일 경우 숫자형 변환 및 자동 보정
+        for col in ["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct"]:
+            df_ib[col] = pd.to_numeric(df_ib.get(col, 0), errors="coerce").fillna(0.0)
+            
+        mask_calc_pct = (df_ib["weight_kg"] > 0) & (df_ib["body_fat_kg"] > 0) & (df_ib["body_fat_pct"] <= 0)
+        df_ib.loc[mask_calc_pct, "body_fat_pct"] = (df_ib.loc[mask_calc_pct, "body_fat_kg"] / df_ib.loc[mask_calc_pct, "weight_kg"] * 100).round(1)
+        
+        df_ib_grouped = df_ib.groupby("날짜", as_index=False)[["weight_kg", "skeletal_muscle_kg", "body_fat_kg", "body_fat_pct"]].last()
         
         first_w = df_ib_grouped["weight_kg"].iloc[0]
         last_w = df_ib_grouped["weight_kg"].iloc[-1]
         first_m = df_ib_grouped["skeletal_muscle_kg"].iloc[0]
         last_m = df_ib_grouped["skeletal_muscle_kg"].iloc[-1]
+        first_pct = df_ib_grouped["body_fat_pct"].iloc[0]
+        last_pct = df_ib_grouped["body_fat_pct"].iloc[-1]
         
-        mc1, mc2 = st.columns(2)
+        mc1, mc2, mc3 = st.columns(3)
         mc1.metric("월간 체중 변화", f"{last_w} kg", delta=f"{round(last_w - first_w, 1)} kg", delta_color="inverse")
         mc2.metric("월간 골격근량 변화", f"{last_m} kg", delta=f"{round(last_m - first_m, 1)} kg")
+        mc3.metric("월간 체지방률 변화", f"{last_pct} %", delta=f"{round(last_pct - first_pct, 1)} %", delta_color="inverse")
         
         chart_ib = df_ib_grouped.set_index("날짜")[["weight_kg", "skeletal_muscle_kg", "body_fat_kg"]]
         chart_ib.columns = ["체중(kg)", "골격근량(kg)", "체지방량(kg)"]
         st.line_chart(chart_ib)
+        
+        st.caption("📊 월간 체지방률(%) 변화 추이")
+        chart_pct = df_ib_grouped.set_index("날짜")[["body_fat_pct"]]
+        chart_pct.columns = ["체지방률(%)"]
+        st.line_chart(chart_pct)
     else:
         st.info(f"{selected_month}월에 기록된 인바디 데이터가 아직 없습니다. 인바디 캡처를 1장 올리면 변화 그래프가 자동 생성됩니다.")
-
-    st.divider()
 
     # 2) 월간 일별 탄·단·지 섭취 추이
     st.markdown("#### 🥗 월간 일별 탄·단·지 섭취량 추이")
