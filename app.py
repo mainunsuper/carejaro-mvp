@@ -93,20 +93,20 @@ def calculate_active_level(dose_mg: float, days_elapsed: float, weeks_on_dose: i
 class UnifiedAnalysisResult(BaseModel):
     image_type: str = Field(description="이미지 유형 판별: 음식/음료/영양제 사진이면 'MEAL', 인바디 앱 캡처나 체성분 결과지 사진이면 'INBODY' 반환")
     
-    # 식단 분석용 필드
-    foods_detected: list[str] = Field(default=[], description="MEAL인 경우 인식된 음식명과 추정 중량 리스트")
-    calories: int = Field(default=0, description="MEAL인 경우 총 추정 칼로리 (kcal)")
-    protein_g: float = Field(default=0.0, description="MEAL인 경우 추정 단백질 (g)")
-    carbs_g: float = Field(default=0.0, description="MEAL인 경우 추정 탄수화물 (g)")
-    fat_g: float = Field(default=0.0, description="MEAL인 경우 추정 지방 (g)")
-    gi_burden: str = Field(default="낮음", description="MEAL인 경우 위장 부담도: 낮음, 보통, 높음 중 택1")
+    # 식단 분석용 필드 (INBODY일 경우 0 또는 빈 리스트 반환)
+    foods_detected: list[str] = Field(description="MEAL인 경우 인식된 음식명과 추정 중량 리스트, INBODY면 빈 리스트 []")
+    calories: int = Field(description="MEAL인 경우 총 추정 칼로리 (kcal), INBODY면 0")
+    protein_g: float = Field(description="MEAL인 경우 추정 단백질 (g), INBODY면 0.0")
+    carbs_g: float = Field(description="MEAL인 경우 추정 탄수화물 (g), INBODY면 0.0")
+    fat_g: float = Field(description="MEAL인 경우 추정 지방 (g), INBODY면 0.0")
+    gi_burden: str = Field(description="MEAL인 경우 위장 부담도: 낮음, 보통, 높음 중 택1, INBODY면 '낮음'")
     
-    # 인바디 분석용 필드
-    weight_kg: float = Field(default=0.0, description="INBODY인 경우 추출된 체중 (kg)")
-    skeletal_muscle_kg: float = Field(default=0.0, description="INBODY인 경우 추출된 골격근량 (kg)")
-    body_fat_kg: float = Field(default=0.0, description="INBODY인 경우 추출된 체지방량 (kg)")
-    body_fat_pct: float = Field(default=0.0, description="INBODY인 경우 추출된 체지방률 (%)")
-    bmr_kcal: int = Field(default=0, description="INBODY인 경우 추출된 기초대사량 (kcal, 없으면 0)")
+    # 인바디 분석용 필드 (MEAL일 경우 0 반환)
+    weight_kg: float = Field(description="INBODY인 경우 추출된 체중 (kg), MEAL이면 0.0")
+    skeletal_muscle_kg: float = Field(description="INBODY인 경우 추출된 골격근량 (kg), MEAL이면 0.0")
+    body_fat_kg: float = Field(description="INBODY인 경우 추출된 체지방량 (kg), MEAL이면 0.0")
+    body_fat_pct: float = Field(description="INBODY인 경우 추출된 체지방률 (%), MEAL이면 0.0")
+    bmr_kcal: int = Field(description="INBODY인 경우 추출된 기초대사량 (kcal, 없으면 0), MEAL이면 0")
     
     # 공통 코칭 및 큐레이션 필드
     coaching_feedback: str = Field(description="MEAL이면 주기·부작용 맞춤 식단 피드백, INBODY면 체중 대비 골격근량 유지 평가 및 단백질 목표 제안 (2~3문장)")
@@ -245,15 +245,19 @@ if uploaded_file is not None:
                - 직전 골격근량({prev_muscle_info}) 및 현재 체중 대비 골격근량 유지 수준을 평가하고, 근손실 방어를 위한 단백질 섭취 전략을 코칭하세요.
             """
             
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=[image, prompt],
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=UnifiedAnalysisResult,
-                    temperature=0.2,
-                ),
-            )
+            try:
+                response = client.models.generate_content(
+                    model="gemini-2.5-flash",
+                    contents=[image, prompt],
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=UnifiedAnalysisResult,
+                        temperature=0.2,
+                    ),
+                )
+            except Exception as api_err:
+                st.error(f"Gemini API 호출 오류 상세: {api_err}")
+                st.stop()
             
             result = json.loads(response.text)
             img_type = result.get("image_type", "MEAL").upper()
