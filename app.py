@@ -517,7 +517,7 @@ with st.sidebar.expander("🚨 회원 탈퇴 (데이터 영구 삭제)", expande
                     st.toast("회원 탈퇴 및 모든 데이터 삭제가 완료되었습니다.")
                     st.rerun()
 
-ADMIN_ID = "Admin"  # 관리자 전용 닉네임 코드
+ADMIN_ID = "admin"  # 관리자 전용 닉네임 코드
 
 if user_id == ADMIN_ID:
     with st.sidebar.expander("🛡️ 관리자 데이터 강제 정리", expanded=False):
