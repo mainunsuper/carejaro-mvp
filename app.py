@@ -305,7 +305,7 @@ def clear_sheet_cache():
 
 
 def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
-    models_to_try = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-2.5-flash"]
+    models_to_try = ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash"]
     last_err = None
     for idx, model_name in enumerate(models_to_try):
         try:
