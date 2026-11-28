@@ -1156,11 +1156,12 @@ with tab_weekly:
                 pass
         return False
 
-    w_doses = [r for r in dose_records if match_week(r, sel_week)]
-    w_meals = [r for r in meal_records if match_week(r, sel_week)]
-    w_waters = [r for r in water_records if match_week(r, sel_week)]
-    w_ibs = [r for r in ib_records if match_week(r, sel_week)]
-    w_conds = [r for r in cond_records if match_week(r, sel_week)]
+    # 예시: 주차 선택 변수가 selected_week 인 경우 (실제 selectbox 변수명과 동일하게 맞추세요)
+    w_doses = [r for r in dose_records if match_week(r, selected_week)]
+    w_meals = [r for r in meal_records if match_week(r, selected_week)]
+    w_waters = [r for r in water_records if match_week(r, selected_week)]
+    w_ibs = [r for r in ib_records if match_week(r, selected_week)]
+    w_conds = [r for r in cond_records if match_week(r, selected_week)]
 
     if w_meals:
         df_wm = pd.DataFrame(w_meals)
