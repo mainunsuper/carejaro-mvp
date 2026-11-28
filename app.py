@@ -621,7 +621,7 @@ with st.sidebar:
                 st.rerun()
 
     # [복원 2] 관리자(admin) 전용 불필요 계정 일괄 삭제 패널
-    if user_id == "admin":
+    if user_id == "admin01":
         st.divider()
         with st.expander("🛠️ 관리자 패널 · 사용자 계정 관리", expanded=True):
             all_u_list = safe_get_records("user_settings")
