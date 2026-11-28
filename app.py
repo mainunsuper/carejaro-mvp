@@ -761,8 +761,7 @@ with tab_today:
         index=2,
         horizontal=True
     )
-    
-if uploaded_file is not None:
+    if uploaded_file is not None:
         image = Image.open(uploaded_file)
         st.image(image, caption="업로드된 이미지", use_container_width=True)
         
