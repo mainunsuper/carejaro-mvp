@@ -205,17 +205,30 @@ def get_gspread_client():
     creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
     return gspread.authorize(creds)
 
+def find_secret_recursive(obj, keyword: str):
+    if isinstance(obj, str) and keyword in obj:
+        return obj
+    if hasattr(obj, "items"):
+        for _, v in obj.items():
+            found = find_secret_recursive(v, keyword)
+            if found:
+                return found
+    return None
+
 
 def get_worksheets():
     gc = get_gspread_client()
-    sheet_url = (
-        st.secrets.get("SPREADSHEET_URL")
-        or st.secrets.get("GOOGLE_SHEET_URL")
-        or st.secrets.get("SHEET_URL")
-        or st.secrets.get("sheet_url")
-        or st.secrets.get("connections", {}).get("gsheets", {}).get("spreadsheet")
-    )
-    sh = gc.open_by_url(sheet_url)
+    sheet_url = find_secret_recursive(st.secrets, "docs.google.com/spreadsheets")
+    if sheet_url:
+        sh = gc.open_by_url(sheet_url)
+    else:
+        sheet_name = (
+            st.secrets.get("GSHEET_NAME")
+            or st.secrets.get("SHEET_NAME")
+            or st.secrets.get("SPREADSHEET_NAME")
+            or "carejaro_db"
+        )
+        sh = gc.open(sheet_name)
 
     required_tabs = {
         "user_settings": ["user_id", "password_hash", "dose_mg", "last_dose_date", "injection_site", "height_cm", "focus_goals", "updated_at"],
