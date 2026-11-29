@@ -381,7 +381,9 @@ def verify_session_token(token: str) -> str | None:
 
 def get_week_label(dt_obj: date) -> str:
     first_day = dt_obj.replace(day=1)
-    week_num = (dt_obj.day + first_day.weekday()) // 7 + 1
+    # 일요일(0) ~ 토요일(6) 기준 오프셋 변환 (한국 달력 기준)
+    sun_offset = (first_day.weekday() + 1) % 7
+    week_num = (dt_obj.day + sun_offset - 1) // 7 + 1
     return f"{dt_obj.strftime('%Y-%m')} {week_num}주차"
 
 
