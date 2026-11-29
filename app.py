@@ -1534,8 +1534,10 @@ with tab_monthly:
 
     if m_meals:
         df_mm = pd.DataFrame(m_meals)
-        df_mm["calories"] = pd.to_numeric(df_mm["calories"], errors="coerce").fillna(0)
-        df_mm["protein"] = pd.to_numeric(df_mm["protein"], errors="coerce").fillna(0)
+        cal_col = next((c for c in ["calories", "calories_kcal", "kcal", "칼로리"] if c in df_mm.columns), None)
+        prot_col = next((c for c in ["protein", "protein_g", "단백질"] if c in df_mm.columns), None)
+        df_mm["calories"] = pd.to_numeric(df_mm[cal_col], errors="coerce").fillna(0) if cal_col else 0.0
+        df_mm["protein"] = pd.to_numeric(df_mm[prot_col], errors="coerce").fillna(0) if prot_col else 0.0
         df_mm["날짜"] = df_mm["timestamp"].astype(str).str[:10]
         m_daily_meal = df_mm.groupby("날짜", as_index=False)[["calories", "protein"]].sum()
         m_avg_kcal = int(m_daily_meal["calories"].mean())
