@@ -929,12 +929,23 @@ with tab_today:
         safe_float(r.get("protein") or r.get("protein_g"))
         for r in today_meals
     )
+    sum_carb = sum(
+        safe_float(r.get("carbs") or r.get("carbs_g"))
+        for r in today_meals
+    )
+    sum_fat = sum(
+        safe_float(r.get("fat") or r.get("fat_g"))
+        for r in today_meals
+    )
     sum_water = sum(int(safe_float(r.get("amount_ml"), 0.0)) for r in today_waters)
 
     m1, m2, m3 = st.columns(3)
     m1.metric("오늘 섭취 열량", f"{int(sum_kcal):,} kcal")
     m2.metric("오늘 단백질", f"{round(sum_prot, 1)} / {target_protein_g} g")
     m3.metric("오늘 수분", f"{sum_water:,} / {target_water_ml:,} ml")
+    st.caption(
+        f"🥗 오늘 탄단지 누적: **탄수화물 {round(sum_carb, 1)}g** · **단백질 {round(sum_prot, 1)}g** · **지방 {round(sum_fat, 1)}g**"
+    )
 
     st.markdown("##### 💧 원클릭 수분 기록")
     wc1, wc2, wc3 = st.columns(3)
@@ -1072,6 +1083,8 @@ with tab_today:
                                 "foods": foods_str,
                                 "kcal": adj_kcal,
                                 "prot": adj_prot,
+                                "carb": adj_carb,
+                                "fat": adj_fat,
                                 "gi": res.gi_burden_level,
                                 "feedback": res.coaching_feedback,
                                 "cat": res.recommended_category,
@@ -1167,7 +1180,9 @@ with tab_today:
             render_curation_card(d.get("recommended_category", "WPI_PROTEIN"))
         else:
             st.success(
-                f"✅ **식단 저장 완료 ({last_res['foods']})** | **{last_res['kcal']} kcal** · 단백질 **{last_res['prot']}g** · 위장 부담 **{last_res['gi']}**\n\n"
+                f"✅ **식단 저장 완료 ({last_res['foods']})** | **{last_res['kcal']} kcal** · "
+                f"탄수 **{last_res.get('carb', 0)}g** · 단백 **{last_res['prot']}g** · 지방 **{last_res.get('fat', 0)}g** · "
+                f"위장 부담 **{last_res['gi']}**\n\n"
                 f"🩺 **AI 코칭:** {last_res['feedback']}"
             )
             render_curation_card(last_res.get("cat", "WPI_PROTEIN"))
