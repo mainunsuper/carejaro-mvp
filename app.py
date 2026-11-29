@@ -1271,17 +1271,32 @@ with tab_weekly:
     selected_week = st.selectbox("조회할 주차 선택", all_weeks, index=0)
 
     def match_week(rec: dict, target_w: str) -> bool:
-        wl = str(rec.get("week_label") or rec.get("주차") or "").strip()
-        if wl == target_w:
-            return True
-        ts = str(rec.get("timestamp") or "").strip()
+        ts = str(rec.get("timestamp") or rec.get("dose_datetime") or "").strip()
         if len(ts) >= 10:
             try:
                 dt_obj = datetime.strptime(ts[:10], "%Y-%m-%d").date()
                 return get_week_label(dt_obj) == target_w
             except ValueError:
                 pass
-        return False
+        wl = str(rec.get("week_label") or rec.get("주차") or "").strip()
+        return wl == target_w
+
+    def extract_valid_week(rec: dict) -> str:
+        ts = str(rec.get("timestamp") or rec.get("dose_datetime") or "").strip()
+        if len(ts) >= 10:
+            try:
+                return get_week_label(datetime.strptime(ts[:10], "%Y-%m-%d").date())
+            except ValueError:
+                pass
+        return str(rec.get("week_label") or "").strip()
+
+    all_weeks = sorted(
+        list(
+            {current_week_label}
+            | {extract_valid_week(r) for r in (dose_records + meal_records + water_records + ib_records + cond_records) if extract_valid_week(r)}
+        ),
+        reverse=True,
+    )
 
     w_doses = [r for r in dose_records if match_week(r, selected_week)]
     w_meals = [r for r in meal_records if match_week(r, selected_week)]
