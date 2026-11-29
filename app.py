@@ -21,6 +21,15 @@ from google.genai import types
 from google.oauth2.service_account import Credentials
 from PIL import Image
 from pydantic import BaseModel, Field
+import math
+
+def safe_float(val, default=0.0):
+    try:
+        f = float(str(val).strip())
+        return default if math.isnan(f) or math.isinf(f) else f
+    except (ValueError, TypeError):
+        return default
+
 
 # ==========================================
 # 1. 페이지 및 프리미엄 헬스케어 UI 설정
@@ -307,31 +316,27 @@ def clear_sheet_cache():
 def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
     models_to_try = [
         "gemini-3.8-flash",
-        "gemini-3.8-flash",  # 503 일시 폭주 시 1.5초 대기 후 동일 빠른 모델 1회 재시도
-        "gemini-3.8-flash",    # 계속 혼잡할 경우 상위 Pro 모델로 자동 우회
+        "gemini-3.8-flash",
     ]
     last_err = None
     for idx, model_name in enumerate(models_to_try):
         try:
-            cfg_kwargs = {
-                "response_mime_type": "application/json",
-                "response_schema": schema,
-                "temperature": temperature,
-                "max_output_tokens": 500,
-            }
-            if "flash" in model_name:
-                cfg_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-
             return client.models.generate_content(
                 model=model_name,
                 contents=contents,
-                config=types.GenerateContentConfig(**cfg_kwargs),
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=schema,
+                    temperature=temperature,
+                    max_output_tokens=350,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                ),
             )
         except Exception as e:
             last_err = e
             err_msg = str(e)
-            if any(code in err_msg for code in ["503", "UNAVAILABLE", "429", "404", "500"]):
-                time.sleep(1.5 * (idx + 1))
+            if any(code in err_msg for code in ["503", "UNAVAILABLE", "429", "500"]):
+                time.sleep(0.5)
                 continue
             raise e
     raise last_err
@@ -886,8 +891,14 @@ with tab_today:
     today_meals = [r for r in meal_records if str(r.get("timestamp", "")).startswith(today_str)]
     today_waters = [r for r in water_records if str(r.get("timestamp", "")).startswith(today_str)]
 
-    sum_kcal = sum(float(pd.to_numeric(r.get("calories", 0), errors="coerce") or 0) for r in today_meals)
-    sum_prot = sum(float(pd.to_numeric(r.get("protein", 0), errors="coerce") or 0) for r in today_meals)
+    sum_kcal = sum(
+        safe_float(r.get("calories_kcal") or r.get("kcal") or r.get("칼로리(kcal)"))
+        for r in today_meals
+    )
+    sum_prot = sum(
+        safe_float(r.get("protein_g") or r.get("protein") or r.get("단백질(g)"))
+        for r in today_meals
+    )
     sum_water = sum(int(pd.to_numeric(r.get("amount_ml", 0), errors="coerce") or 0) for r in today_waters)
 
     m1, m2, m3 = st.columns(3)
@@ -985,7 +996,7 @@ with tab_today:
                             ws_map["meal_logs"].append_row([
                                 now_ts,
                                 user_id,
-                                meal_slot,
+                                text_meal_slot,
                                 foods_str,
                                 str(adj_kcal),
                                 str(adj_prot),
@@ -995,8 +1006,27 @@ with tab_today:
                                 res.coaching_feedback,
                                 current_week_label,
                             ])
-                            # ▼ 식단 시트 캐시만 부분 초기화
-                            safe_get_records.clear("meal_logs")
+                            
+                            # ▼ 시트 재조회(clear_sheet_cache) 대신 메모리에 즉시 추가 (0.2초 전환)
+                            if "cached_records" in st.session_state:
+                                st.session_state["cached_records"]["meal"].append({
+                                    "timestamp": now_ts,
+                                    "user_id": user_id,
+                                    "meal_slot": meal_slot,
+                                    "foods": foods_str,
+                                    "calories_kcal": adj_kcal,
+                                    "kcal": adj_kcal,
+                                    "칼로리(kcal)": adj_kcal,
+                                    "protein_g": adj_prot,
+                                    "protein": adj_prot,
+                                    "단백질(g)": adj_prot,
+                                    "carbs_g": adj_carb,
+                                    "fat_g": adj_fat,
+                                    "gi_burden_level": res.gi_burden_level,
+                                    "coaching_feedback": res.coaching_feedback,
+                                    "week_label": current_week_label,
+                                })
+                            
                             st.session_state["last_ai_result"] = {
                                 "type": "MEAL",
                                 "foods": foods_str,
