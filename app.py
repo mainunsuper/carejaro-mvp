@@ -300,13 +300,24 @@ def safe_get_records(tab_name: str, uid: str = "") -> List[dict]:
         rows = ws.get_all_values()
         if len(rows) <= 1:
             return []
-        headers = rows[0]
+        headers = [h.strip() for h in rows[0]]
         records = []
         for r in rows[1:]:
             padded = r + [""] * (len(headers) - len(r))
             rec = {headers[i]: padded[i] for i in range(len(headers))}
             if uid and str(rec.get("user_id") or list(rec.values())[0]).strip() != uid:
                 continue
+
+            # 시트 헤더명이 구버전/한글이어도 표준 키로 자동 보정
+            if tab_name == "meal_logs":
+                vals = list(rec.values())
+                rec.setdefault("meal_type", rec.get("meal_slot") or rec.get("구분") or (vals[2] if len(vals) > 2 else ""))
+                rec.setdefault("foods", rec.get("음식") or (vals[3] if len(vals) > 3 else ""))
+                rec["calories"] = rec.get("calories") or rec.get("calories_kcal") or rec.get("kcal") or rec.get("칼로리") or (vals[4] if len(vals) > 4 else "0")
+                rec["protein"] = rec.get("protein") or rec.get("protein_g") or rec.get("단백질") or (vals[5] if len(vals) > 5 else "0")
+                rec["carbs"] = rec.get("carbs") or rec.get("carbs_g") or rec.get("탄수화물") or (vals[6] if len(vals) > 6 else "0")
+                rec["fat"] = rec.get("fat") or rec.get("fat_g") or rec.get("지방") or (vals[7] if len(vals) > 7 else "0")
+                rec.setdefault("gi_burden", rec.get("gi_burden_level") or rec.get("위장부담") or (vals[8] if len(vals) > 8 else ""))
             records.append(rec)
         return records
     except Exception:
