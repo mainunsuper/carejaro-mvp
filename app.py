@@ -3,27 +3,29 @@ import time
 import hashlib
 import hmac
 import base64
+import io
+import math
 from datetime import datetime, date, timedelta, timezone
-
-KST = timezone(timedelta(hours=9))
-
-def now_kst() -> datetime:
-    return datetime.now(KST).replace(tzinfo=None)
 from typing import List
 
 import altair as alt
 import gspread
 import pandas as pd
 import streamlit as st
-import io
 from google import genai
 from google.genai import types
 from google.oauth2.service_account import Credentials
 from PIL import Image
 from pydantic import BaseModel, Field
-import math
 
-def safe_float(val, default=0.0):
+KST = timezone(timedelta(hours=9))
+
+
+def now_kst() -> datetime:
+    return datetime.now(KST).replace(tzinfo=None)
+
+
+def safe_float(val, default: float = 0.0) -> float:
     try:
         f = float(str(val).strip())
         return default if math.isnan(f) or math.isinf(f) else f
@@ -129,8 +131,9 @@ st.markdown(
 # ==========================================
 # 2. 상수 및 큐레이션 카탈로그 설정
 # ==========================================
-DAILY_MEAL_AI_LIMIT = 6      # 하루 식단+인바디 AI 분석 상한
-DAILY_REPORT_AI_LIMIT = 2    # 하루 주간/월간 정밀 리포트 상한
+DAILY_MEAL_AI_LIMIT = 6      # 일반 사용자 하루 식단+인바디 AI 분석 상한
+DAILY_REPORT_AI_LIMIT = 2    # 일반 사용자 하루 주간/월간 정밀 리포트 상한
+ADMIN_USER_IDS = {"diet01", "admin", "admin01"}  # 테스트용 관리자 계정 (AI 호출 무제한)
 
 MANAGEMENT_GOALS = [
     "체지방 집중 감량",
@@ -183,6 +186,7 @@ CURATION_CATALOG = {
     },
 }
 
+
 # ==========================================
 # 3. Pydantic 구조화 출력 스키마
 # ==========================================
@@ -198,7 +202,7 @@ class UnifiedAnalysisResult(BaseModel):
     skeletal_muscle_kg: float = Field(default=0.0, description="골격근량 (kg)")
     body_fat_mass_kg: float = Field(default=0.0, description="체지방량 (kg)")
     body_fat_pct: float = Field(default=0.0, description="체지방률 (%)")
-    coaching_feedback: str = Field(description="마운자로 투약 주기 및 부작용을 고려한 맞춤 한국어 피드백 (3~4문장)")
+    coaching_feedback: str = Field(description="마운자로 투약 주기 및 부작용을 고려한 맞춤 한국어 피드백 (2~3문장)")
     recommended_category: str = Field(default="WPI_PROTEIN", description="WPI_PROTEIN, FIBER_MAGNESIUM, ELECTROLYTE, MEAL_KIT 중 택1")
 
 
@@ -266,7 +270,7 @@ def get_worksheets():
             sh = gc.open_by_key(files[0]["id"])
 
     required_tabs = {
-        "user_settings": ["user_id", "password_hash", "dose_mg", "last_dose_date", "injection_site", "height_cm", "focus_goals", "updated_at"],
+        "user_settings": ["user_id", "password_hash", "dose_mg", "last_dose_date", "injection_site", "height_cm", "focus_goals", "updated_at", "dose_count"],
         "dose_logs": ["timestamp", "user_id", "dose_mg", "dose_datetime", "injection_site", "week_label"],
         "meal_logs": ["timestamp", "user_id", "meal_type", "foods", "calories", "protein", "carbs", "fat", "gi_burden", "feedback", "week_label"],
         "inbody_logs": ["timestamp", "user_id", "weight_kg", "muscle_kg", "fat_kg", "fat_pct", "feedback", "week_label"],
@@ -288,7 +292,7 @@ def get_worksheets():
     return result_ws
 
 
-@st.cache_data(ttl=25)
+@st.cache_data(ttl=60)
 def safe_get_records(tab_name: str, uid: str = "") -> List[dict]:
     try:
         ws_map = get_worksheets()
@@ -309,8 +313,9 @@ def safe_get_records(tab_name: str, uid: str = "") -> List[dict]:
         return []
 
 
-def clear_sheet_cache():
+def clear_all_caches():
     safe_get_records.clear()
+    st.session_state.pop("cached_records", None)
 
 
 def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
@@ -328,7 +333,7 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
                     response_mime_type="application/json",
                     response_schema=schema,
                     temperature=temperature,
-                    max_output_tokens=350,
+                    max_output_tokens=650,
                     thinking_config=types.ThinkingConfig(thinking_budget=0),
                 ),
             )
@@ -336,7 +341,7 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
             last_err = e
             err_msg = str(e)
             if any(code in err_msg for code in ["503", "UNAVAILABLE", "429", "500"]):
-                time.sleep(0.5)
+                time.sleep(0.5 * (idx + 1))
                 continue
             raise e
     raise last_err
@@ -345,7 +350,9 @@ def call_gemini_safe(client, contents, schema, temperature: float = 0.2):
 def hash_password(pw: str) -> str:
     return hashlib.sha256(pw.strip().encode("utf-8")).hexdigest()
 
-SESSION_TTL_SECONDS = 3600  # 12시간 동안 F5 새로고침 시 로그인 유지 (원하는 시간으로 변경 가능)
+
+SESSION_TTL_SECONDS = 43200  # 12시간 로그인 유지
+
 
 def create_session_token(uid: str) -> str:
     exp = int(time.time()) + SESSION_TTL_SECONDS
@@ -354,6 +361,7 @@ def create_session_token(uid: str) -> str:
     sig = hmac.new(secret, payload.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
     raw = f"{payload}:{sig}".encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("utf-8")
+
 
 def verify_session_token(token: str) -> str | None:
     try:
@@ -369,6 +377,7 @@ def verify_session_token(token: str) -> str | None:
     except Exception:
         return None
     return None
+
 
 def get_week_label(dt_obj: date) -> str:
     first_day = dt_obj.replace(day=1)
@@ -391,7 +400,9 @@ def get_next_site(current_site: str) -> str:
     return INJECTION_SITES[0]
 
 
-def check_daily_ai_quota(meals: List[dict], inbodies: List[dict]) -> tuple[bool, int]:
+def check_daily_ai_quota(uid: str, meals: List[dict], inbodies: List[dict]) -> tuple[bool, int]:
+    if str(uid).strip().lower() in ADMIN_USER_IDS:
+        return True, 999
     today_prefix = now_kst().strftime("%Y-%m-%d")
     meal_cnt = sum(1 for r in meals if str(r.get("timestamp", "")).startswith(today_prefix))
     ib_cnt = sum(1 for r in inbodies if str(r.get("timestamp", "")).startswith(today_prefix))
@@ -485,7 +496,7 @@ if not st.session_state.logged_in_user:
                 if not uid_clean or not input_clean:
                     st.warning("닉네임 코드와 비밀번호를 모두 입력해 주세요.")
                 else:
-                    clear_sheet_cache()
+                    clear_all_caches()
                     users = safe_get_records("user_settings")
                     matched = next(
                         (
@@ -563,7 +574,7 @@ if not st.session_state.logged_in_user:
                             now_str,
                             str(init_dose_count),
                         ])
-                        clear_sheet_cache()
+                        clear_all_caches()
                         st.query_params["session"] = create_session_token(uid_clean)
                         st.session_state.logged_in_user = uid_clean
                         st.rerun()
@@ -571,44 +582,43 @@ if not st.session_state.logged_in_user:
     render_footer_disclaimer()
     st.stop()
 
+
 # ==========================================
-# 6. 로그인 사용자 데이터 로드 & 사이드바 (정보 수정 · 관리자 · 탈퇴)
+# 6. 로그인 사용자 데이터 로드 (세션 메모리 캐싱으로 0.2초 전환)
 # ==========================================
 user_id = st.session_state.logged_in_user
-all_settings = safe_get_records("user_settings")
-user_cfg = next(
-    (u for u in all_settings if str(u.get("user_id") or list(u.values())[0]).strip() == user_id),
-    None,
-)
+is_admin_user = str(user_id).strip().lower() in ADMIN_USER_IDS
 
+if "cached_records" not in st.session_state or st.session_state.get("cached_uid") != user_id:
+    all_settings = safe_get_records("user_settings")
+    u_cfg = next(
+        (u for u in all_settings if str(u.get("user_id") or list(u.values())[0]).strip() == user_id),
+        None,
+    )
+    st.session_state["cached_uid"] = user_id
+    st.session_state["cached_records"] = {
+        "user_cfg": u_cfg,
+        "dose": safe_get_records("dose_logs", user_id),
+        "meal": safe_get_records("meal_logs", user_id),
+        "inbody": safe_get_records("inbody_logs", user_id),
+        "water": safe_get_records("water_logs", user_id),
+        "cond": safe_get_records("condition_logs", user_id),
+    }
+
+user_cfg = st.session_state["cached_records"]["user_cfg"]
 if not user_cfg:
+    clear_all_caches()
     st.session_state.logged_in_user = None
     st.rerun()
 
-dose_records = safe_get_records("dose_logs", user_id)
-meal_records = safe_get_records("meal_logs", user_id)
-ib_records = safe_get_records("inbody_logs", user_id)
-water_records = safe_get_records("water_logs", user_id)
-cond_records = safe_get_records("condition_logs", user_id)
+dose_records = st.session_state["cached_records"]["dose"]
+meal_records = st.session_state["cached_records"]["meal"]
+ib_records = st.session_state["cached_records"]["inbody"]
+water_records = st.session_state["cached_records"]["water"]
+cond_records = st.session_state["cached_records"]["cond"]
 
-try:
-    current_dose_mg = float(user_cfg.get("dose_mg") or 2.5)
-except ValueError:
-    current_dose_mg = 2.5
-
-try:
-    base_dose_count = int(float(user_cfg.get("dose_count") or list(user_cfg.values())[8] if len(user_cfg) > 8 and str(list(user_cfg.values())[8]).isdigit() else 1))
-except (ValueError, IndexError):
-    base_dose_count = 1
-
-# 가입 시 입력한 회차 + 앱 가입 이후 추가 기록된 주사 횟수
-total_doses_count = max(base_dose_count, base_dose_count + max(0, len(dose_records) - 1)) if dose_records else base_dose_count
-
-try:
-    current_height_cm = float(user_cfg.get("height_cm") or 170.0)
-except ValueError:
-    current_height_cm = 170.0
-
+current_dose_mg = safe_float(user_cfg.get("dose_mg"), 2.5)
+current_height_cm = safe_float(user_cfg.get("height_cm"), 170.0)
 saved_last_dose_str = str(user_cfg.get("last_dose_date") or now_kst().strftime("%Y-%m-%d 09:00"))
 last_site = str(user_cfg.get("injection_site") or INJECTION_SITES[0])
 saved_goals_raw = [g.strip() for g in str(user_cfg.get("focus_goals") or "").split(",") if g.strip()]
@@ -616,11 +626,12 @@ saved_goals_valid = [g for g in saved_goals_raw if g in MANAGEMENT_GOALS]
 
 last_dose_dt = pd.to_datetime(saved_last_dose_str, errors="coerce")
 if pd.isna(last_dose_dt):
-    last_dose_dt = pd.Timestamp.now()
+    last_dose_dt = pd.Timestamp(now_kst())
 
 hours_elapsed = max(0.0, (now_kst() - last_dose_dt.to_pydatetime()).total_seconds() / 3600.0)
 days_elapsed = int(hours_elapsed // 24) + 1
 remaining_mg = estimate_tirzepatide_remaining(current_dose_mg, hours_elapsed)
+
 raw_dc = user_cfg.get("dose_count")
 if raw_dc in (None, "") and len(user_cfg) > 8:
     raw_dc = list(user_cfg.values())[8]
@@ -632,40 +643,34 @@ except (ValueError, TypeError):
 total_doses_count = max(1, base_dose_count + len(dose_records))
 current_week_label = get_week_label(now_kst().date())
 
-# 1. 가장 최근 인바디 체중 정확히 추출 (기존 변수명 latest_weight 유지)
+# 가장 최근 인바디 체중 추출
 latest_weight = 75.0
 if ib_records:
     last_ib = ib_records[-1]
     for w_key in ["weight_kg", "weight", "체중", "체중(kg)"]:
-        if last_ib.get(w_key) not in (None, ""):
-            try:
-                w_val = float(str(last_ib[w_key]).strip())
-                if w_val > 0:
-                    latest_weight = w_val
-                    break
-            except ValueError:
-                pass
+        w_val = safe_float(last_ib.get(w_key), 0.0)
+        if w_val > 0:
+            latest_weight = w_val
+            break
 
-latest_weight_kg = latest_weight
-
-# 2. 중점 관리 목표 키워드 포함 여부로 단백질 계수 결정 (부분 일치 방식)
 goals_joined = " ".join(saved_goals_valid)
-if ("근손실" in goals_joined) or ("운동" in goals_joined) or ("근육" in goals_joined):
-    protein_factor = 1.6
-else:
-    protein_factor = 1.2
-
+protein_factor = 1.6 if any(k in goals_joined for k in ["근손실", "운동", "근육"]) else 1.2
 target_protein_g = round(latest_weight * protein_factor, 1)
 target_water_ml = round(latest_weight * 32 / 100) * 100
 
 with st.sidebar:
-    st.markdown(f"### 👤 `{user_id}` 님")
+    st.markdown(f"### 👤 `{user_id}` 님" + (" 🛠️" if is_admin_user else ""))
     st.caption(f"현재 용량: **{current_dose_mg}mg** · 누적 **{total_doses_count}회차** · 권장 단백질 **{target_protein_g}g**")
     if saved_goals_valid:
         st.caption("🎯 목표: " + ", ".join(saved_goals_valid[:3]) + (" 외" if len(saved_goals_valid) > 3 else ""))
 
+    if st.button("🔄 구글 시트 최신 동기화", use_container_width=True):
+        clear_all_caches()
+        st.rerun()
+
     if st.button("🚪 로그아웃", use_container_width=True):
         st.query_params.clear()
+        clear_all_caches()
         st.session_state.logged_in_user = None
         st.rerun()
 
@@ -713,18 +718,18 @@ with st.sidebar:
                             adjusted_base = max(0, int(edit_dose_count) - len(dose_records))
                             ws_map["user_settings"].update_cell(r_idx, col_dc, str(adjusted_base))
                             break
-                clear_sheet_cache()
+                clear_all_caches()
                 st.success("프로필 정보가 수정되었습니다!")
                 st.rerun()
 
-    if user_id in ("admin", "admin01"):
+    if is_admin_user:
         st.divider()
         with st.expander("🛠️ 관리자 패널 · 사용자 계정 관리", expanded=True):
             all_u_list = safe_get_records("user_settings")
             target_uids = [
                 str(u.get("user_id") or list(u.values())[0]).strip()
                 for u in all_u_list
-                if str(u.get("user_id") or list(u.values())[0]).strip() not in ("", "admin", "admin01")
+                if str(u.get("user_id") or list(u.values())[0]).strip().lower() not in (ADMIN_USER_IDS | {""})
             ]
             st.caption(f"현재 등록된 일반 사용자: **{len(target_uids)}명**")
             if target_uids:
@@ -754,7 +759,7 @@ with st.sidebar:
                                 for idx in range(len(rows) - 1, 0, -1):
                                     if len(rows[idx]) > u_col and rows[idx][u_col].strip() == del_target_uid:
                                         ws.delete_rows(idx + 1)
-                        clear_sheet_cache()
+                        clear_all_caches()
                         st.success(f"'{del_target_uid}' 계정의 모든 데이터가 삭제되었습니다.")
                         st.rerun()
             else:
@@ -776,12 +781,14 @@ with st.sidebar:
                         for idx in range(len(rows) - 1, 0, -1):
                             if len(rows[idx]) > u_col and rows[idx][u_col] == user_id:
                                 ws.delete_rows(idx + 1)
-                clear_sheet_cache()
+                clear_all_caches()
                 st.session_state.logged_in_user = None
                 st.success("모든 데이터가 삭제되었습니다.")
                 st.rerun()
             else:
                 st.error("비밀번호가 올바르지 않습니다.")
+
+
 # ==========================================
 # 7. 메인 3개 탭 구성
 # ==========================================
@@ -883,7 +890,17 @@ with tab_today:
                         if "updated_at" in h:
                             ws_map["user_settings"].update_cell(r_idx, h.index("updated_at") + 1, now_ts)
                         break
-            clear_sheet_cache()
+            st.session_state["cached_records"]["dose"].append({
+                "timestamp": now_ts,
+                "user_id": user_id,
+                "dose_mg": str(new_dose_mg),
+                "dose_datetime": dose_dt_str,
+                "injection_site": new_site,
+                "week_label": current_week_label,
+            })
+            st.session_state["cached_records"]["user_cfg"]["dose_mg"] = str(new_dose_mg)
+            st.session_state["cached_records"]["user_cfg"]["last_dose_date"] = dose_dt_str
+            st.session_state["cached_records"]["user_cfg"]["injection_site"] = new_site
             st.success("✅ 투약 기록이 저장되었으며 상단 주기가 최신화되었습니다!")
             st.rerun()
 
@@ -892,14 +909,14 @@ with tab_today:
     today_waters = [r for r in water_records if str(r.get("timestamp", "")).startswith(today_str)]
 
     sum_kcal = sum(
-        safe_float(r.get("calories_kcal") or r.get("kcal") or r.get("칼로리(kcal)"))
+        safe_float(r.get("calories") or r.get("calories_kcal") or r.get("kcal"))
         for r in today_meals
     )
     sum_prot = sum(
-        safe_float(r.get("protein_g") or r.get("protein") or r.get("단백질(g)"))
+        safe_float(r.get("protein") or r.get("protein_g"))
         for r in today_meals
     )
-    sum_water = sum(int(pd.to_numeric(r.get("amount_ml", 0), errors="coerce") or 0) for r in today_waters)
+    sum_water = sum(int(safe_float(r.get("amount_ml"), 0.0)) for r in today_waters)
 
     m1, m2, m3 = st.columns(3)
     m1.metric("오늘 섭취 열량", f"{int(sum_kcal):,} kcal")
@@ -910,19 +927,26 @@ with tab_today:
     wc1, wc2, wc3 = st.columns(3)
     for col, ml_val in zip([wc1, wc2, wc3], [250, 500, 1000]):
         if col.button(f"+{ml_val}ml 추가", key=f"water_{ml_val}", use_container_width=True):
+            now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
             ws_map["water_logs"].append_row([
-                now_kst().strftime("%Y-%m-%d %H:%M:%S"),
+                now_ts,
                 user_id,
                 str(ml_val),
                 current_week_label,
             ])
-            clear_sheet_cache()
+            st.session_state["cached_records"]["water"].append({
+                "timestamp": now_ts,
+                "user_id": user_id,
+                "amount_ml": str(ml_val),
+                "week_label": current_week_label,
+            })
             st.rerun()
 
     st.divider()
 
-    can_ai, remain_ai = check_daily_ai_quota(meal_records, ib_records)
-    st.markdown(f"##### 📸 한 컷 통합 AI 분석 (식단 · 영양제 · 인바디) `오늘 잔여 {remain_ai}/{DAILY_MEAL_AI_LIMIT}회`")
+    can_ai, remain_ai = check_daily_ai_quota(user_id, meal_records, ib_records)
+    quota_badge = "무제한 (관리자)" if is_admin_user else f"오늘 잔여 {remain_ai}/{DAILY_MEAL_AI_LIMIT}회"
+    st.markdown(f"##### 📸 한 컷 통합 AI 분석 (식단 · 영양제 · 인바디) `{quota_badge}`")
     meal_slot = st.selectbox("기록 구분 (식단 사진일 때 적용)", ["아침", "점심", "저녁", "간식·보충제"], key="photo_meal_slot")
     portion_ratio = st.slider("실제 섭취량 비율 (남겼을 때 조절)", min_value=10, max_value=150, value=100, step=10, format="%d%%")
 
@@ -976,8 +1000,19 @@ with tab_today:
                                 res.coaching_feedback,
                                 current_week_label,
                             ])
-                            # ▼ 인바디 시트 캐시만 부분 초기화
-                            safe_get_records.clear("inbody_logs")
+                            st.session_state["cached_records"]["inbody"].append({
+                                "timestamp": now_ts,
+                                "user_id": user_id,
+                                "weight_kg": round(res.weight_kg, 2),
+                                "muscle_kg": round(res.skeletal_muscle_kg, 2),
+                                "skeletal_muscle_kg": round(res.skeletal_muscle_kg, 2),
+                                "fat_kg": round(fat_kg_val, 2),
+                                "body_fat_mass_kg": round(fat_kg_val, 2),
+                                "fat_pct": round(res.body_fat_pct, 2),
+                                "body_fat_pct": round(res.body_fat_pct, 2),
+                                "feedback": res.coaching_feedback,
+                                "week_label": current_week_label,
+                            })
                             st.session_state["last_ai_result"] = {
                                 "type": "INBODY",
                                 "data": res.model_dump(),
@@ -996,7 +1031,7 @@ with tab_today:
                             ws_map["meal_logs"].append_row([
                                 now_ts,
                                 user_id,
-                                text_meal_slot,
+                                meal_slot,
                                 foods_str,
                                 str(adj_kcal),
                                 str(adj_prot),
@@ -1006,27 +1041,19 @@ with tab_today:
                                 res.coaching_feedback,
                                 current_week_label,
                             ])
-                            
-                            # ▼ 시트 재조회(clear_sheet_cache) 대신 메모리에 즉시 추가 (0.2초 전환)
-                            if "cached_records" in st.session_state:
-                                st.session_state["cached_records"]["meal"].append({
-                                    "timestamp": now_ts,
-                                    "user_id": user_id,
-                                    "meal_slot": meal_slot,
-                                    "foods": foods_str,
-                                    "calories_kcal": adj_kcal,
-                                    "kcal": adj_kcal,
-                                    "칼로리(kcal)": adj_kcal,
-                                    "protein_g": adj_prot,
-                                    "protein": adj_prot,
-                                    "단백질(g)": adj_prot,
-                                    "carbs_g": adj_carb,
-                                    "fat_g": adj_fat,
-                                    "gi_burden_level": res.gi_burden_level,
-                                    "coaching_feedback": res.coaching_feedback,
-                                    "week_label": current_week_label,
-                                })
-                            
+                            st.session_state["cached_records"]["meal"].append({
+                                "timestamp": now_ts,
+                                "user_id": user_id,
+                                "meal_type": meal_slot,
+                                "foods": foods_str,
+                                "calories": adj_kcal,
+                                "protein": adj_prot,
+                                "carbs": adj_carb,
+                                "fat": adj_fat,
+                                "gi_burden": res.gi_burden_level,
+                                "feedback": res.coaching_feedback,
+                                "week_label": current_week_label,
+                            })
                             st.session_state["last_ai_result"] = {
                                 "type": "MEAL",
                                 "foods": foods_str,
@@ -1039,7 +1066,7 @@ with tab_today:
                             st.rerun()
                     except Exception as e:
                         st.error(f"AI 분석 중 일시적 지연이 발생했습니다. 잠시 후 다시 시도해 주세요. ({e})")
-                        
+
     st.markdown("##### ✍️ 사진이 없을 땐 텍스트 한 줄로 바로 기록")
     with st.form("text_meal_form", clear_on_submit=True):
         tc1, tc2 = st.columns([3, 1])
@@ -1072,25 +1099,42 @@ with tab_today:
                     else:
                         now_ts = now_kst().strftime("%Y-%m-%d %H:%M:%S")
                         foods_str = ", ".join(res.foods_detected) if res.foods_detected else meal_text_input.strip()
+                        adj_kcal = round(res.calories_kcal, 1)
+                        adj_prot = round(res.protein_g, 1)
+                        adj_carb = round(res.carbs_g, 1)
+                        adj_fat = round(res.fat_g, 1)
+
                         ws_map["meal_logs"].append_row([
                             now_ts,
                             user_id,
                             text_meal_slot,
                             foods_str,
-                            str(round(res.calories_kcal, 1)),
-                            str(round(res.protein_g, 1)),
-                            str(round(res.carbs_g, 1)),
-                            str(round(res.fat_g, 1)),
+                            str(adj_kcal),
+                            str(adj_prot),
+                            str(adj_carb),
+                            str(adj_fat),
                             res.gi_burden_level,
                             res.coaching_feedback,
                             current_week_label,
                         ])
-                        clear_sheet_cache()
+                        st.session_state["cached_records"]["meal"].append({
+                            "timestamp": now_ts,
+                            "user_id": user_id,
+                            "meal_type": text_meal_slot,
+                            "foods": foods_str,
+                            "calories": adj_kcal,
+                            "protein": adj_prot,
+                            "carbs": adj_carb,
+                            "fat": adj_fat,
+                            "gi_burden": res.gi_burden_level,
+                            "feedback": res.coaching_feedback,
+                            "week_label": current_week_label,
+                        })
                         st.session_state["last_ai_result"] = {
                             "type": "MEAL",
                             "foods": foods_str,
-                            "kcal": round(res.calories_kcal, 1),
-                            "prot": round(res.protein_g, 1),
+                            "kcal": adj_kcal,
+                            "prot": adj_prot,
                             "gi": res.gi_burden_level,
                             "feedback": res.coaching_feedback,
                             "cat": res.recommended_category,
@@ -1120,7 +1164,7 @@ with tab_today:
     st.markdown("##### 🩺 오늘의 컨디션 & 부작용 체크")
     today_cond = next((c for c in cond_records if c.get("date") == today_str), None)
     default_syms = [s.strip() for s in today_cond.get("gi_symptoms", "").split(",") if s.strip()] if today_cond else []
-    default_energy = int(pd.to_numeric(today_cond.get("energy_level", 3), errors="coerce") or 3) if today_cond else 3
+    default_energy = int(safe_float(today_cond.get("energy_level", 3), 3.0)) if today_cond else 3
     default_memo = today_cond.get("memo", "") if today_cond else ""
 
     with st.form("condition_form"):
@@ -1152,7 +1196,24 @@ with tab_today:
                 ws_map["condition_logs"].append_row([
                     now_ts, user_id, today_str, syms_str, str(energy_lvl), cond_memo, current_week_label
                 ])
-            clear_sheet_cache()
+            new_cond_obj = {
+                "timestamp": now_ts,
+                "user_id": user_id,
+                "date": today_str,
+                "gi_symptoms": syms_str,
+                "energy_level": str(energy_lvl),
+                "memo": cond_memo,
+                "week_label": current_week_label,
+            }
+            c_list = st.session_state["cached_records"]["cond"]
+            replaced = False
+            for idx_c, item_c in enumerate(c_list):
+                if item_c.get("date") == today_str:
+                    c_list[idx_c] = new_cond_obj
+                    replaced = True
+                    break
+            if not replaced:
+                c_list.append(new_cond_obj)
             st.success("오늘의 컨디션이 저장되었습니다.")
             st.rerun()
 
@@ -1162,6 +1223,12 @@ with tab_today:
             ["식단 기록 (meal_logs)", "수분 기록 (water_logs)", "인바디 기록 (inbody_logs)", "주사 기록 (dose_logs)"],
         )
         t_key = undo_target.split("(")[1].replace(")", "")
+        mem_key_map = {
+            "meal_logs": "meal",
+            "water_logs": "water",
+            "inbody_logs": "inbody",
+            "dose_logs": "dose",
+        }
         if st.button("선택한 항목의 가장 최근 1건 삭제", type="secondary", use_container_width=True):
             ws = ws_map[t_key]
             rows = ws.get_all_values()
@@ -1174,7 +1241,9 @@ with tab_today:
                         deleted = True
                         break
             if deleted:
-                clear_sheet_cache()
+                m_key = mem_key_map[t_key]
+                if st.session_state["cached_records"][m_key]:
+                    st.session_state["cached_records"][m_key].pop()
                 st.session_state.pop("last_ai_result", None)
                 st.success("가장 최근 1건이 삭제되었습니다.")
                 st.rerun()
@@ -1183,7 +1252,7 @@ with tab_today:
 
 
 # ------------------------------------------
-# TAB 2: 주별 상세 기록 & 주간 AI 진단 (전체 차트/테이블 복원)
+# TAB 2: 주별 상세 기록 & 주간 AI 진단
 # ------------------------------------------
 with tab_weekly:
     all_weeks = sorted(
@@ -1206,13 +1275,12 @@ with tab_weekly:
         ts = str(rec.get("timestamp") or "").strip()
         if len(ts) >= 10:
             try:
-                dt_obj = datetime.strptime(ts[:10], "%Y-%m-%d")
+                dt_obj = datetime.strptime(ts[:10], "%Y-%m-%d").date()
                 return get_week_label(dt_obj) == target_w
             except ValueError:
                 pass
         return False
 
-    # 예시: 주차 선택 변수가 selected_week 인 경우 (실제 selectbox 변수명과 동일하게 맞추세요)
     w_doses = [r for r in dose_records if match_week(r, selected_week)]
     w_meals = [r for r in meal_records if match_week(r, selected_week)]
     w_waters = [r for r in water_records if match_week(r, selected_week)]
@@ -1222,6 +1290,8 @@ with tab_weekly:
     if w_meals:
         df_wm = pd.DataFrame(w_meals)
         for col in ["calories", "protein", "carbs", "fat"]:
+            if col not in df_wm.columns:
+                df_wm[col] = 0.0
             df_wm[col] = pd.to_numeric(df_wm[col], errors="coerce").fillna(0)
         df_wm["날짜"] = df_wm["timestamp"].astype(str).str[:10]
         daily_m = df_wm.groupby("날짜", as_index=False)[["calories", "protein", "carbs", "fat"]].sum()
@@ -1297,7 +1367,11 @@ with tab_weekly:
 
     if w_meals:
         st.markdown("##### 🍽️ 주간 식단 상세 로그")
-        df_show = pd.DataFrame(w_meals)[["timestamp", "meal_type", "foods", "calories", "protein", "carbs", "fat", "gi_burden"]]
+        df_show = pd.DataFrame(w_meals)
+        for req_c in ["timestamp", "meal_type", "foods", "calories", "protein", "carbs", "fat", "gi_burden"]:
+            if req_c not in df_show.columns:
+                df_show[req_c] = ""
+        df_show = df_show[["timestamp", "meal_type", "foods", "calories", "protein", "carbs", "fat", "gi_burden"]]
         df_show.columns = ["일시", "구분", "음식/영양제", "칼로리", "단백질(g)", "탄수(g)", "지방(g)", "위장부담"]
         st.dataframe(df_show, use_container_width=True, hide_index=True)
 
@@ -1317,7 +1391,6 @@ with tab_weekly:
         mask_w_fat = (df_wib["fat_kg"] <= 0) & (df_wib["weight_kg"] > 0) & (df_wib["fat_pct"] > 0)
         df_wib.loc[mask_w_fat, "fat_kg"] = (df_wib.loc[mask_w_fat, "weight_kg"] * df_wib.loc[mask_w_fat, "fat_pct"] / 100.0).round(2)
 
-        # 기준점 계산: 주 내 2건 이상이면 주 첫 측정 대비, 1건이면 직전 전체 기록 대비 변화량 계산
         last_w = df_wib["weight_kg"].iloc[-1]
         last_m = df_wib["muscle_kg"].iloc[-1]
         last_f = df_wib["fat_kg"].iloc[-1]
@@ -1398,7 +1471,7 @@ with tab_weekly:
     if st.button(f"🧠 {selected_week} AI 주간 정밀 진단 받기", key="btn_weekly_ai", type="primary", use_container_width=True):
         if weekly_cache_key in st.session_state:
             st.info("이미 생성된 이번 주 진단 리포트를 불러왔습니다.")
-        elif st.session_state[report_quota_key] >= DAILY_REPORT_AI_LIMIT:
+        elif (not is_admin_user) and st.session_state[report_quota_key] >= DAILY_REPORT_AI_LIMIT:
             st.warning(f"주간·월간 AI 정밀 진단은 하루 최대 {DAILY_REPORT_AI_LIMIT}회까지만 생성할 수 있습니다.")
         else:
             with st.spinner(f"{selected_week} 데이터를 분석하여 맞춤 코칭 리포트를 생성 중입니다..."):
@@ -1439,7 +1512,7 @@ with tab_weekly:
 
 
 # ------------------------------------------
-# TAB 3: 월간 전체 모니터링 & 진료 브리핑 (전체 차트/테이블 복원)
+# TAB 3: 월간 전체 모니터링 & 진료 브리핑
 # ------------------------------------------
 with tab_monthly:
     all_months = sorted(
@@ -1502,7 +1575,6 @@ with tab_monthly:
                 df_ib[std_col] = 0.0
         df_ib["날짜"] = df_ib["timestamp"].astype(str).str[:10]
 
-        # ▼ 이 2줄을 여기에 추가하세요 (first_w, last_w 계산 바로 위)
         mask_calc_fat = (df_ib["fat_kg"] <= 0) & (df_ib["weight_kg"] > 0) & (df_ib["fat_pct"] > 0)
         df_ib.loc[mask_calc_fat, "fat_kg"] = (df_ib.loc[mask_calc_fat, "weight_kg"] * df_ib.loc[mask_calc_fat, "fat_pct"] / 100.0).round(2)
 
@@ -1570,7 +1642,7 @@ with tab_monthly:
     if st.button(f"🧠 {selected_month}월 AI 종합 분석 및 병원 진료 브리핑 생성", key="btn_monthly_ai", type="primary", use_container_width=True):
         if monthly_cache_key in st.session_state:
             st.info("이미 생성된 월간 브리핑을 불러왔습니다.")
-        elif st.session_state[report_quota_key] >= DAILY_REPORT_AI_LIMIT:
+        elif (not is_admin_user) and st.session_state[report_quota_key] >= DAILY_REPORT_AI_LIMIT:
             st.warning(f"주간·월간 AI 정밀 진단은 하루 최대 {DAILY_REPORT_AI_LIMIT}회까지만 생성할 수 있습니다.")
         else:
             with st.spinner(f"{selected_month}월 전체 기록을 종합 분석 중입니다..."):
